@@ -172,9 +172,13 @@
     }
   }
 
+  function remainingTtl(): number | null {
+    return status.expiresAt === null ? null : Math.max(0, status.expiresAt - now);
+  }
+
   function startEditing() {
     draftMaxUses = status.maxUses;
-    draftTtl = status.expiresAt === null ? null : status.expiresAt - status.createdAt;
+    draftTtl = remainingTtl();
     editing = true;
   }
 
@@ -200,7 +204,7 @@
     });
     if (!ok) return;
 
-    const ttl = status.expiresAt === null ? null : status.expiresAt - status.createdAt;
+    const ttl = remainingTtl();
     try {
       await ltcState.create(status.maxUses, ttl);
       notifications.push(t('addContact.ltc.regenerated'), 'success');
