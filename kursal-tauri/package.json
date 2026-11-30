@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@choochmeque/tauri-plugin-sharekit-api": "^0.4.0-rc.8",
-    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/api": "^2.12.7",
     "@tauri-apps/plugin-autostart": "^2.7.0",
     "@tauri-apps/plugin-barcode-scanner": "^2.5.3",
     "@tauri-apps/plugin-biometric": "^2.5.0",
