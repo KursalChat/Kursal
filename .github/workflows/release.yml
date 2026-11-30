@@ -5,48 +5,97 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Existing tag to build (e.g. v0.1.0)"
-        required: true
+      mode:
+        description: "Mode: build (artifacts only) or release (full tag release)"
+        type: choice
+        default: "build"
+        options:
+          - build
+          - release
+      macos:
+        description: "Build macOS (arm64 + x64)"
+        type: boolean
+        default: false
+      ios:
+        description: "Build iOS (.ipa)"
+        type: boolean
+        default: false
+      windows:
+        description: "Build Windows (.exe + setup.exe)"
+        type: boolean
+        default: false
+      linux:
+        description: "Build Linux (x64 + arm64: deb, rpm, AppImage)"
+        type: boolean
+        default: false
+      arch:
+        description: "Build Arch Linux (.pkg.tar.zst)"
+        type: boolean
+        default: false
+      android:
+        description: "Build Android (.apk + .aab)"
+        type: boolean
+        default: false
+      relay:
+        description: "Build relay tarballs (no GHCR push in build mode)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: release-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'release' && github.run_id || 'release' }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && inputs.mode == 'release' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
 jobs:
-  verify-tag:
+  prepare:
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.v.outputs.version }}
+      is_release: ${{ steps.v.outputs.is_release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
-          submodules: recursive
+          ref: ${{ github.ref }}
       - id: v
         run: |
           version="$(./bin/version.sh)"
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
-          if [ "v$version" != "$tag" ]; then
-            echo "::error::tag $tag does not match Cargo.toml version v$version"
-            exit 1
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.mode }}" = "release" ]; then
+            is_release="true"
+            tag="${{ github.ref_name }}"
+            if [ "v$version" != "$tag" ]; then
+              echo "::error::tag $tag does not match Cargo.toml version v$version (select a matching v* tag for release mode, or use build mode)"
+              exit 1
+            fi
+          else
+            is_release="false"
+            if [ "${{ inputs.macos }}" != "true" ] && \
+               [ "${{ inputs.ios }}" != "true" ] && \
+               [ "${{ inputs.windows }}" != "true" ] && \
+               [ "${{ inputs.linux }}" != "true" ] && \
+               [ "${{ inputs.arch }}" != "true" ] && \
+               [ "${{ inputs.android }}" != "true" ] && \
+               [ "${{ inputs.relay }}" != "true" ]; then
+              echo "::error::select at least one platform in build mode"
+              exit 1
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_release=$is_release" >> "$GITHUB_OUTPUT"
 
   deps:
-    needs: verify-tag
+    needs: prepare
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.macos || inputs.ios || inputs.windows || inputs.android }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -83,7 +132,8 @@ jobs:
           retention-days: 1
 
   macos:
-    needs: [verify-tag, deps]
+    needs: [prepare, deps]
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.macos }}
     permissions:
       contents: read
       id-token: write
@@ -102,7 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -158,7 +208,8 @@ jobs:
           path: build/Kursal*
 
   ios:
-    needs: [verify-tag, deps]
+    needs: [prepare, deps]
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.ios }}
     runs-on: macos-26
     permissions:
       contents: read
@@ -167,7 +218,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -250,7 +301,8 @@ jobs:
           path: build/Kursal*
 
   windows:
-    needs: [verify-tag, deps]
+    needs: [prepare, deps]
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.windows }}
     runs-on: windows-2025
     defaults:
       run:
@@ -262,7 +314,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -318,7 +370,8 @@ jobs:
           path: build/Kursal*
 
   linux:
-    needs: verify-tag
+    needs: prepare
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.linux }}
     permissions:
       contents: read
       id-token: write
@@ -335,7 +388,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
 
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
@@ -405,7 +458,8 @@ jobs:
           path: build/Kursal*
 
   arch:
-    needs: verify-tag
+    needs: prepare
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.arch }}
     permissions:
       contents: read
     runs-on: ubuntu-22.04
@@ -417,7 +471,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
 
       - name: Build package
@@ -440,7 +494,8 @@ jobs:
           path: Kursal_arch_x86_64.pkg.tar.zst
 
   android:
-    needs: [verify-tag, deps]
+    needs: [prepare, deps]
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.android }}
     strategy:
       fail-fast: false
       matrix:
@@ -458,7 +513,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -523,7 +578,8 @@ jobs:
           path: build/Kursal.${{ matrix.format }}*
 
   relay:
-    needs: verify-tag
+    needs: prepare
+    if: ${{ needs.prepare.outputs.is_release == 'true' || inputs.relay }}
     permissions:
       contents: read
       id-token: write
@@ -543,16 +599,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - if: ${{ needs.prepare.outputs.is_release == 'true' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - run: ./bin/build-relay.sh --platform ${{ matrix.platform }} --push
+      - run: |
+          if [ "${{ needs.prepare.outputs.is_release }}" = "true" ]; then
+            ./bin/build-relay.sh --platform ${{ matrix.platform }} --push
+          else
+            ./bin/build-relay.sh --platform ${{ matrix.platform }}
+          fi
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -564,7 +626,8 @@ jobs:
 
   # The per-arch images are pushed separately; this joins them under one tag.
   relay-manifest:
-    needs: relay
+    needs: [prepare, relay]
+    if: ${{ needs.prepare.outputs.is_release == 'true' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -572,7 +635,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -582,16 +645,17 @@ jobs:
 
   # Everything is built; now assemble latest.json + SHA256SUMS and publish.
   release:
-    needs: [verify-tag, macos, ios, windows, linux, arch, android, relay, relay-manifest]
+    needs: [prepare, macos, ios, windows, linux, arch, android, relay, relay-manifest]
+    if: ${{ needs.prepare.outputs.is_release == 'true' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.verify-tag.outputs.version }}
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           submodules: recursive
           fetch-depth: 0 # git-cliff needs full history for release notes
 
@@ -620,7 +684,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
         run: |
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
             echo "::error::release $TAG is already published; refusing to overwrite its assets"
@@ -638,9 +702,10 @@ jobs:
           done
 
   play:
-    needs: [verify-tag, release]
+    needs: [prepare, release]
+    if: ${{ needs.prepare.outputs.is_release == 'true' }}
     # uncomment to stop publishing beta versions
-    # if: ${{ !contains(needs.verify-tag.outputs.version, '-') }}
+    # if: ${{ needs.prepare.outputs.is_release == 'true' && !contains(needs.prepare.outputs.version, '-') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -648,7 +713,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.ref }}
           fetch-depth: 0 # git-cliff needs history
           persist-credentials: false
 
