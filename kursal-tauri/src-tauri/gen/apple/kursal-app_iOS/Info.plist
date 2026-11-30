@@ -47,7 +47,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>100010</string>
+	<string>100015</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<true/>
 	<key>LSRequiresIPhoneOS</key>
@@ -132,5 +132,7 @@
 			</dict>
 		</dict>
 	</array>
+	<key>ITSEncryptionExportComplianceCode</key>
+	<string>d8cf8fad-104e-4028-8e83-a9fdc202e2de</string>
 </dict>
 </plist>

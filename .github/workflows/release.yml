@@ -679,5 +679,5 @@ jobs:
           packageName: chat.kursal
           releaseFiles: build/Kursal.aab
           tracks: production
-          status: draft
+          status: completed
           whatsNewDirectory: play-notes

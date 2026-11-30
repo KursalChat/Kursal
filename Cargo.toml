@@ -28,7 +28,7 @@ unused_workspace_package_fields = "allow"
 # Crypto
 pqcrypto-dilithium = "0.5.0"
 pqcrypto-traits = "0.3.5"
-blake3 = "1.8.7"
+blake3 = "1.8.8"
 
 # Network
 libp2p = { version = "0.57.1", features = [
@@ -49,7 +49,7 @@ libp2p = { version = "0.57.1", features = [
     "request-response",
     "metrics",
 ] }
-hickory-resolver = "0.26.3"
+hickory-resolver = "0.26.4"
 libp2p-stream = "0.5.0-alpha"
 reqwest = { version = "0.13.5", default-features = false, features = [
     "json",
@@ -68,7 +68,7 @@ redb = "5.0.0"
 keyring-core = "1.1.0"
 dirs = "7.0.0"
 android-native-keyring-store = "1.0.0"
-apple-native-keyring-store = "1.0.2"
+apple-native-keyring-store = "1.0.3"
 windows-native-keyring-store = "1.1.0"
 dbus-secret-service-keyring-store = "1.0.1"
 
@@ -86,7 +86,7 @@ webrtc-audio-processing = "2.1.0"
 objc2-avf-audio = "0.3.2"
 
 # Stats
-sysinfo = { version = "0.40.4", default-features = false }
+sysinfo = { version = "0.40.5", default-features = false }
 prometheus-client = "0.25"                                 # MUST match the version libp2p-metrics uses
 
 # CLI
