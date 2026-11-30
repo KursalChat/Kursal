@@ -35,9 +35,8 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<true/>
 	<!-- Encryption Exemption Code -->
-	<!-- TODO: have a compliance code -->
-	<!-- <key>ITSEncryptionExportComplianceCode</key>
-	<string></string> -->
+	<key>ITSEncryptionExportComplianceCode</key>
+	<string>d8cf8fad-104e-4028-8e83-a9fdc202e2de</string>
 
 	<!-- Nearby peer discovery over Bluetooth (Nearby tab) -->
 	<key>NSBluetoothAlwaysUsageDescription</key>
