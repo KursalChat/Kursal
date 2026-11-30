@@ -14,5 +14,13 @@
   {
     "addr": "/dns4/hellman.kursal.chat/tcp/4891/p2p/12D3KooWQx7YtBWgAAgxNFQdmcahGdRt3HxzhyU9XnUEc33LpGos",
     "note": "[TCP] secondary relay hosted by @Kubik"
+  },
+  {
+    "addr": "/dns4/hoare.kursal.chat/udp/4891/quic-v1/p2p/12D3KooWPJu2pAevw7nATKcE31NvpMkkQeVZHxsRyxScqCooprNy",
+    "note": "[UDP] secondary relay hosted by @Arlo"
+  },
+  {
+    "addr": "/dns4/hoare.kursal.chat/tcp/4891/p2p/12D3KooWPJu2pAevw7nATKcE31NvpMkkQeVZHxsRyxScqCooprNy",
+    "note": "[TCP] secondary relay hosted by @Arlo"
   }
 ]
