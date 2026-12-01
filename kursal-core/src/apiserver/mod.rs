@@ -228,8 +228,14 @@ pub async fn run_server(
         .route("/otp/generate", post(api_otp_generate))
         .route("/otp/fetch", post(api_otp_fetch))
         //
+        .route("/ltc", get(api_ltc_status))
+        .route("/ltc", post(api_ltc_create))
+        .route("/ltc", delete(api_ltc_revoke))
         .route("/ltc/export", post(api_ltc_export))
         .route("/ltc/import", post(api_ltc_import))
+        .route("/ltc/limits", post(api_ltc_limits))
+        .route("/ltc/follow_rotations", post(api_ltc_follow_rotations))
+        .route("/ltc/republish", post(api_ltc_republish_pointer))
         //
         .route("/nearby/start", post(api_nearby_start))
         .route("/nearby/stop", post(api_nearby_stop))

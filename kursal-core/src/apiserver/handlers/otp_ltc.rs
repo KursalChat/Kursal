@@ -1,9 +1,9 @@
 use crate::{
     api::cmd_wrapper,
     apiserver::{APIAppState, Result, types::APIError},
-    dto::{ContactResponse, OtpResponse},
+    dto::{ContactResponse, LtcFollowRotations, LtcLimits, LtcStatusDto, OtpResponse},
 };
-use axum::{Json, body::Bytes, extract::State};
+use axum::{Json, body::Bytes, extract::State, http::StatusCode};
 
 #[utoipa::path(
     post,
@@ -44,6 +44,56 @@ pub(crate) async fn api_otp_fetch(
 }
 
 #[utoipa::path(
+    get,
+    path = "/ltc",
+    tag = "LTC",
+    responses(
+        (status = 200, description = "Got LTC status", body = LtcStatusDto),
+        (status = 404, description = "No LTC exists", body = APIError),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_ltc_status(State(state): State<APIAppState>) -> Result<Json<LtcStatusDto>> {
+    cmd_wrapper::get_ltc_status(state)
+        .await?
+        .map(Json)
+        .ok_or_else(|| APIError::new(StatusCode::NOT_FOUND, "No LTC"))
+}
+
+#[utoipa::path(
+    post,
+    path = "/ltc",
+    tag = "LTC",
+    request_body = LtcLimits,
+    responses(
+        (status = 200, description = "Created LTC", body = LtcStatusDto),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_ltc_create(
+    State(state): State<APIAppState>,
+    Json(LtcLimits { max_uses, ttl_secs }): Json<LtcLimits>,
+) -> Result<Json<LtcStatusDto>> {
+    cmd_wrapper::create_ltc(state, max_uses, ttl_secs)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/ltc",
+    tag = "LTC",
+    responses(
+        (status = 200, description = "Revoked LTC"),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_ltc_revoke(State(state): State<APIAppState>) -> Result<()> {
+    cmd_wrapper::revoke_ltc(state).await.map_err(Into::into)
+}
+
+#[utoipa::path(
     post,
     path = "/ltc/export",
     tag = "LTC",
@@ -75,6 +125,64 @@ pub(crate) async fn api_ltc_import(
     bytes: Bytes,
 ) -> Result<Json<ContactResponse>> {
     cmd_wrapper::import_ltc(state, bytes.to_vec())
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+#[utoipa::path(
+    post,
+    path = "/ltc/limits",
+    tag = "LTC",
+    request_body = LtcLimits,
+    responses(
+        (status = 200, description = "LTC limits set", body = ContactResponse),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_ltc_limits(
+    State(state): State<APIAppState>,
+    Json(LtcLimits { max_uses, ttl_secs }): Json<LtcLimits>,
+) -> Result<Json<LtcStatusDto>> {
+    cmd_wrapper::update_ltc_limits(state, max_uses, ttl_secs)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+#[utoipa::path(
+    post,
+    path = "/ltc/follow_rotations",
+    tag = "LTC",
+    request_body = LtcFollowRotations,
+    responses(
+        (status = 200, description = "Changed LTC following rotations setting", body = ContactResponse),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_ltc_follow_rotations(
+    State(state): State<APIAppState>,
+    Json(LtcFollowRotations { enabled }): Json<LtcFollowRotations>,
+) -> Result<Json<LtcStatusDto>> {
+    cmd_wrapper::set_ltc_follow_rotations(state, enabled)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+#[utoipa::path(
+    post,
+    path = "/ltc/republish",
+    tag = "LTC",
+    responses(
+        (status = 200, description = "Republished LTC", body = ContactResponse),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_ltc_republish_pointer(
+    State(state): State<APIAppState>,
+) -> Result<Json<LtcStatusDto>> {
+    cmd_wrapper::republish_ltc_pointer(state)
         .await
         .map(Json)
         .map_err(Into::into)
