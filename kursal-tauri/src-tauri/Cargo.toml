@@ -25,6 +25,7 @@ tauri = { workspace = true, features = [
     "devtools",
     "image-png",
     "tray-icon",
+    "linux-ksni",
 ] }
 tauri-plugin-clipboard-manager = { workspace = true }
 tauri-plugin-deep-link = { workspace = true }
