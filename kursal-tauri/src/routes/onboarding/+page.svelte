@@ -4,7 +4,7 @@
   import { ensurePermission } from '#lib/state/systemNotify.svelte.js';
   import { writeRaw } from '#lib/utils/storage.js';
   import { ONBOARDED_KEY } from '#lib/utils/storage-keys.js';
-  import { ChevronLeft } from 'lucide-svelte';
+  import { ChevronLeft } from '@lucide/svelte';
   import InkDefs from '#lib/components/onboarding/InkDefs.svelte';
   import ScreenHello from '#lib/components/onboarding/ScreenHello.svelte';
   import ScreenMiddleman from '#lib/components/onboarding/ScreenMiddleman.svelte';

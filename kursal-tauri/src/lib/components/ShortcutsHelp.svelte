@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { X } from 'lucide-svelte';
+  import { X } from '@lucide/svelte';
   import { fade } from 'svelte/transition';
   import { trapFocus } from '#lib/utils/focusTrap.js';
   import { t } from '#lib/i18n/index.js';

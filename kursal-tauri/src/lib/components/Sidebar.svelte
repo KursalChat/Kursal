@@ -21,7 +21,7 @@
     Headphones,
     HeadphoneOff,
     Mail,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { connectionLabel } from '#lib/utils/connectionLabel.js';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';

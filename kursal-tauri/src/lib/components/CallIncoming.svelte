@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Phone, PhoneOff } from 'lucide-svelte';
+  import { Phone, PhoneOff } from '@lucide/svelte';
   import { goto } from '$app/navigation';
   import { t } from '#lib/i18n/index.js';
   import Avatar from '#lib/components/Avatar.svelte';

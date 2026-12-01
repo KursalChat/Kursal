@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Copy } from 'lucide-svelte';
+  import { Copy } from '@lucide/svelte';
   import { copyText } from '#lib/utils/clipboard.js';
   import { renderQrDataUrl } from '#lib/utils/qr.js';
   import { flash } from '#lib/utils/flash.svelte.js';

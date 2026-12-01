@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp } from 'lucide-svelte';
+  import { ArrowUp } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
 
   interface Props {

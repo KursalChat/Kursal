@@ -9,7 +9,7 @@
     TextCursorInput,
     Pin,
     Mail,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import type { MessageResponse } from '#lib/types.js';
   import { t } from '#lib/i18n/index.js';
   import { trapFocus } from '#lib/utils/focusTrap.js';

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { t } from '#lib/i18n/index.js';
-  import { CloudUpload, CircleAlert, Check, CheckCheck } from 'lucide-svelte';
+  import { CloudUpload, CircleAlert, Check, CheckCheck } from '@lucide/svelte';
   import Avatar from '#lib/components/Avatar.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
   import { appearanceState } from '#lib/state/appearance.svelte.js';

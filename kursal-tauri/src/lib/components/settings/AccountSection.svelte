@@ -11,7 +11,7 @@
     BellRing,
     Copy,
     Check,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { save as saveDialog, open as openDialog } from '@tauri-apps/plugin-dialog';
   import { writeFile, readFile } from '@tauri-apps/plugin-fs';
   import { broadcastProfile, setLocalUserAvatar } from '#lib/api/identity.js';

@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { ChevronDown, Icon } from 'lucide-svelte';
+  import { ChevronDown, type LucideIcon } from '@lucide/svelte';
 
   let {
     icon,
@@ -15,7 +15,7 @@
     showBody = true,
     open = $bindable(false),
   }: {
-    icon: typeof Icon;
+    icon: LucideIcon;
     label: string;
     hint?: string;
     status?: string;

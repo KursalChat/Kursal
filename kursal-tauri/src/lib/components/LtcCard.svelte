@@ -12,7 +12,7 @@
     Share2,
     SlidersHorizontal,
     Trash2,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import Button from '#lib/components/Button.svelte';
   import LtcLimitsPicker from '#lib/components/LtcLimitsPicker.svelte';
   import Spinner from '#lib/components/Spinner.svelte';

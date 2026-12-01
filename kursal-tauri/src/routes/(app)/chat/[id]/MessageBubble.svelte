@@ -24,7 +24,7 @@
     ChevronDown,
     ChevronUp,
     Mail,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { fade } from 'svelte/transition';
   import { t } from '#lib/i18n/index.js';
   import Spinner from '#lib/components/Spinner.svelte';

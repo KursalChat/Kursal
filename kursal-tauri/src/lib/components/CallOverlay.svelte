@@ -14,7 +14,7 @@
     FlipHorizontal2,
     ChevronUp,
     Check,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
   import Avatar from '#lib/components/Avatar.svelte';
   import { callState } from '#lib/state/call.svelte.js';

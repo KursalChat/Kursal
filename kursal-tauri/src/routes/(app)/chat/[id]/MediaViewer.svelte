@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { X, FolderOpen, Share, ChevronLeft, ChevronRight, Film, Check } from 'lucide-svelte';
+  import { X, FolderOpen, Share, ChevronLeft, ChevronRight, Film, Check } from '@lucide/svelte';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
   import { t } from '#lib/i18n/index.js';
   import { notifyError } from '#lib/utils/errors.js';

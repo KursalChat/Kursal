@@ -9,7 +9,7 @@
     Funnel,
     FolderSearch,
     ScrollText,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
   import { isMobile } from '#lib/api/window.js';
   import { openLogFolder, openFilesFolder } from '#lib/api/fs.js';

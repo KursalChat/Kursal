@@ -19,7 +19,7 @@
   import { settingsState } from '#lib/state/settings.svelte.js';
   import { t } from '#lib/i18n/index.js';
   import type { NearbyOrigin } from '#lib/types.js';
-  import { Bluetooth, Radar, Wifi } from 'lucide-svelte';
+  import { Bluetooth, Radar, Wifi } from '@lucide/svelte';
 
   let connecting = $state<Set<string>>(new Set());
   let declining = $state<Set<string>>(new Set());

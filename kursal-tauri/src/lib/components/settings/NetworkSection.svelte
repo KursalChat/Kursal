@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Save, Plus, RefreshCw, Copy, Check } from 'lucide-svelte';
+  import { Save, Plus, RefreshCw, Copy, Check } from '@lucide/svelte';
   import { listen } from '@tauri-apps/api/event';
   import { isMobile } from '#lib/api/window.js';
   import { copyText } from '#lib/utils/clipboard.js';

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Copy, RotateCw, Radio, Check } from 'lucide-svelte';
+  import { Copy, RotateCw, Radio, Check } from '@lucide/svelte';
   import { copyText } from '#lib/utils/clipboard.js';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { notifications } from '#lib/state/notifications.svelte.js';

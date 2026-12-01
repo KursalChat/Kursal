@@ -14,7 +14,7 @@
     Search,
     ChevronLeft,
     ChevronRight,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import * as haptics from '#lib/utils/haptics.js';
   import { t, tEn } from '#lib/i18n/index.js';
   import { confirmDialog } from '#lib/state/confirm.svelte.js';

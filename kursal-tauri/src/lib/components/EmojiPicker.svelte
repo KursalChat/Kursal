@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { X, Search } from 'lucide-svelte';
+  import { X, Search } from '@lucide/svelte';
   import Spinner from '#lib/components/Spinner.svelte';
   import { trapFocus } from '#lib/utils/focusTrap.js';
   import { readInsets } from '#lib/utils/android-insets.js';

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
-  import { Check, Copy, KeyRound, Link2, Share2 } from 'lucide-svelte';
+  import { Check, Copy, KeyRound, Link2, Share2 } from '@lucide/svelte';
   import { copyText } from '#lib/utils/clipboard.js';
   import { renderQrDataUrl } from '#lib/utils/qr.js';
   import { formatClockFromSeconds } from '#lib/utils/duration.js';

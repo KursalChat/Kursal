@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Pin, PinOff } from 'lucide-svelte';
+  import { Pin, PinOff } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
   import { formatTime } from '#lib/utils/dateFormat.svelte.js';
 

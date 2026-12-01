@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, Mail, CheckCheck } from 'lucide-svelte';
+  import { ArrowUp, Mail, CheckCheck } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
 
   interface Props {

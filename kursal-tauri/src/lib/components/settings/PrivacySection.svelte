@@ -9,7 +9,7 @@
     Check,
     TriangleAlert,
     Fingerprint,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { checkStatus } from '@tauri-apps/plugin-biometric';
   import { isMobile } from '#lib/api/window.js';
   import { prefsState } from '#lib/state/prefs.svelte.js';

@@ -11,7 +11,7 @@
     Code,
     EyeOff,
     Link,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
   import Spinner from '#lib/components/Spinner.svelte';
   import EmojiPicker from '#lib/components/EmojiPicker.svelte';

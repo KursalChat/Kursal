@@ -13,7 +13,7 @@
   import { flash } from '#lib/utils/flash.svelte.js';
   import { copyText } from '#lib/utils/clipboard.js';
   import Button from '#lib/components/Button.svelte';
-  import { Copy, CircleCheck, Check } from 'lucide-svelte';
+  import { Copy, CircleCheck, Check } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
 
   const copied = flash();

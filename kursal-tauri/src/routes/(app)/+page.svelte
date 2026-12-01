@@ -60,7 +60,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { slide } from 'svelte/transition';
-  import { PhoneMissed, Pencil, Check, Sparkles, ChevronDown, UserPlus } from 'lucide-svelte';
+  import { PhoneMissed, Pencil, Check, Sparkles, ChevronDown, UserPlus } from '@lucide/svelte';
   import Avatar from '#lib/components/Avatar.svelte';
   import StatusDot from '#lib/components/StatusDot.svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';

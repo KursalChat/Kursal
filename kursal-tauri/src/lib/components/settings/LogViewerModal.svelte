@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { Copy, Check, RotateCw, ScrollText } from 'lucide-svelte';
+  import { Copy, Check, RotateCw, ScrollText } from '@lucide/svelte';
   import { copyText } from '#lib/utils/clipboard.js';
   import { listLogFiles, readLogTail, type LogFile } from '#lib/api/logs.js';
   import { notifyError } from '#lib/utils/errors.js';

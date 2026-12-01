@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { listen } from '@tauri-apps/api/event';
-  import { Menu } from 'lucide-svelte';
+  import { Menu } from '@lucide/svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';
   import { profileState } from '#lib/state/profile.svelte.js';

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Image, Camera, Paperclip } from 'lucide-svelte';
+  import { Image, Camera, Paperclip } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
   import { trapFocus } from '#lib/utils/focusTrap.js';
   import { OS } from '#lib/api/window.js';

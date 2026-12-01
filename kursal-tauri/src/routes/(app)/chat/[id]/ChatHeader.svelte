@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Menu, ShieldAlert, Search, Radio, Phone } from 'lucide-svelte';
+  import { Menu, ShieldAlert, Search, Radio, Phone } from '@lucide/svelte';
   import Avatar from '#lib/components/Avatar.svelte';
   import OfflineSyncIndicator from '#lib/components/OfflineSyncIndicator.svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';

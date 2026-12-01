@@ -1,7 +1,7 @@
 <script lang="ts">
   import { scale } from 'svelte/transition';
   import { notifyError } from '#lib/utils/errors.js';
-  import { X, Trash2, Ban, Shield, Copy, Pencil, Check } from 'lucide-svelte';
+  import { X, Trash2, Ban, Shield, Copy, Pencil, Check } from '@lucide/svelte';
   import Avatar from './Avatar.svelte';
   import SecurityCodeModal from './SecurityCodeModal.svelte';
   import { notifications } from '#lib/state/notifications.svelte.js';

@@ -3,7 +3,7 @@
   import { log } from '#lib/utils/log.js';
   import { t } from '#lib/i18n/index.js';
   import { scale } from 'svelte/transition';
-  import { ZoomIn, ZoomOut, X, Check } from 'lucide-svelte';
+  import { ZoomIn, ZoomOut, X, Check } from '@lucide/svelte';
   import Button from './Button.svelte';
   import { notifications } from '#lib/state/notifications.svelte.js';
   import { MAX_PROFILE_AVATAR_LEN } from '#lib/utils/displayName.js';

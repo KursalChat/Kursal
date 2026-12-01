@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Sun, Moon, Monitor, Check, Languages } from 'lucide-svelte';
+  import { Sun, Moon, Monitor, Check, Languages } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import {
     t,

@@ -10,7 +10,7 @@
     FolderOpen,
     ChevronDown,
     ChevronUp,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import { pathExists } from '#lib/api/fs.js';
   import { isMobile } from '#lib/api/window.js';
   import { notifyError } from '#lib/utils/errors.js';

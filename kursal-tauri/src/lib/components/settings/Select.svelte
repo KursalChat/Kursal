@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import { ChevronDown, Check } from 'lucide-svelte';
+  import { ChevronDown, Check } from '@lucide/svelte';
   import { readInsets } from '#lib/utils/android-insets.js';
 
   let {

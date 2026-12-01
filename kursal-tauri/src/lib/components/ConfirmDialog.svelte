@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AlertTriangle, Check, Copy, ExternalLink, Info, ShieldAlert } from 'lucide-svelte';
+  import { AlertTriangle, Check, Copy, ExternalLink, Info, ShieldAlert } from '@lucide/svelte';
   import { fade } from 'svelte/transition';
   import { confirmState } from '#lib/state/confirm.svelte.js';
   import { trapFocus } from '#lib/utils/focusTrap.js';

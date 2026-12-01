@@ -18,8 +18,8 @@
     RefreshCw,
     Maximize2,
     Power,
-    type Icon,
-  } from 'lucide-svelte';
+    type LucideIcon,
+  } from '@lucide/svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';
   import { uiState } from '#lib/state/ui.svelte.js';
@@ -101,7 +101,7 @@
     id: string;
     label: string;
     keywords: string[];
-    icon?: typeof Icon;
+    icon?: LucideIcon;
     avatar?: { name: string; src?: string | null };
     run: () => void;
   };

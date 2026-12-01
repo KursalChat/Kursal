@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-  import type { Icon } from 'lucide-svelte';
+  import type { LucideIcon } from '@lucide/svelte';
 
   let {
     value,
@@ -13,7 +13,7 @@
     options: {
       value: T;
       label: string;
-      icon?: typeof Icon;
+      icon?: LucideIcon;
       disabled?: boolean;
     }[];
     onchange?: (value: T) => void;

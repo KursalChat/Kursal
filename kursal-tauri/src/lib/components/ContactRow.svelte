@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Pin, BellOff, MoreHorizontal } from 'lucide-svelte';
+  import { Pin, BellOff, MoreHorizontal } from '@lucide/svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';
   import { pinnedConvosState } from '#lib/state/pinnedConvos.svelte.js';

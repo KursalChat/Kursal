@@ -9,7 +9,7 @@
   import { createSequence } from './sequence.svelte';
   import Avatar from '#lib/components/Avatar.svelte';
   import AvatarPicker from '#lib/components/AvatarPicker.svelte';
-  import { Upload, X } from 'lucide-svelte';
+  import { Upload, X } from '@lucide/svelte';
   import { broadcastProfile, setLocalUserAvatar } from '#lib/api/identity.js';
   import { profileState } from '#lib/state/profile.svelte.js';
   import { notifications } from '#lib/state/notifications.svelte.js';

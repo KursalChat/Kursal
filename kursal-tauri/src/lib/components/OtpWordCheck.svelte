@@ -1,7 +1,7 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { CircleAlert } from 'lucide-svelte';
+  import { CircleAlert } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
 
   interface Props {

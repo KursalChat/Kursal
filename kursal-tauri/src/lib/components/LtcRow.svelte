@@ -9,7 +9,7 @@
   import LtcLimitsPicker from '#lib/components/LtcLimitsPicker.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
   import { t } from '#lib/i18n/index.js';
-  import { FileArchive, Plus, ShieldAlert } from 'lucide-svelte';
+  import { FileArchive, Plus, ShieldAlert } from '@lucide/svelte';
 
   let open = $state(false);
   let creating = $state(false);

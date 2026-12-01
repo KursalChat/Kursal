@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, CheckCheck, CloudUpload, Download, ImageOff } from 'lucide-svelte';
+  import { Check, CheckCheck, CloudUpload, Download, ImageOff } from '@lucide/svelte';
   import { pathExists } from '#lib/api/fs.js';
   import Spinner from '#lib/components/Spinner.svelte';
   import type { MessageResponse } from '#lib/types.js';

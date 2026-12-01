@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { RefreshCw } from 'lucide-svelte';
+  import { RefreshCw } from '@lucide/svelte';
   import { fade } from 'svelte/transition';
   import { offlineSyncState } from '#lib/state/offlineSync.svelte.js';
   import { t } from '#lib/i18n/index.js';

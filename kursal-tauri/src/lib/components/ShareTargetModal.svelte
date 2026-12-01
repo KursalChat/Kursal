@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Share2 } from 'lucide-svelte';
+  import { Share2 } from '@lucide/svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import PickerDialog from '#lib/components/PickerDialog.svelte';
   import ContactPickerRow from '#lib/components/ContactPickerRow.svelte';

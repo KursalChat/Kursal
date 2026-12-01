@@ -5,7 +5,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { open } from '@tauri-apps/plugin-dialog';
   import { readFile } from '@tauri-apps/plugin-fs';
-  import { ScanLine, ClipboardPaste, FolderOpen } from 'lucide-svelte';
+  import { ScanLine, ClipboardPaste, FolderOpen } from '@lucide/svelte';
   import { readText } from '@tauri-apps/plugin-clipboard-manager';
 
   import { log } from '#lib/utils/log.js';

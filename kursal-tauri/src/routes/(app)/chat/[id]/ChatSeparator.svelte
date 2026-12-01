@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CloudUpload, Clock } from 'lucide-svelte';
+  import { CloudUpload, Clock } from '@lucide/svelte';
 
   type Variant = 'day' | 'time' | 'unread' | 'offline-stored' | 'offline-waiting';
 

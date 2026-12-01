@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MicOff, HeadphoneOff, PhoneOff, ChevronUp } from 'lucide-svelte';
+  import { MicOff, HeadphoneOff, PhoneOff, ChevronUp } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
   import Avatar from '#lib/components/Avatar.svelte';
   import { callState } from '#lib/state/call.svelte.js';

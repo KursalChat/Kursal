@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Forward } from 'lucide-svelte';
+  import { Forward } from '@lucide/svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';
   import { sendText } from '#lib/api/messages.js';

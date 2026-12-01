@@ -55,7 +55,7 @@
   import { notifications } from '#lib/state/notifications.svelte.js';
   import { flashSet } from '#lib/utils/flash.svelte.js';
   import * as haptics from '#lib/utils/haptics.js';
-  import { Paperclip } from 'lucide-svelte';
+  import { Paperclip } from '@lucide/svelte';
   import Spinner from '#lib/components/Spinner.svelte';
   import { busy } from '#lib/utils/busy.svelte.js';
   import { notifyError, parseError } from '#lib/utils/errors.js';

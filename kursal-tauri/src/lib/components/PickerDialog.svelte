@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { X, Search, Icon } from 'lucide-svelte';
+  import { X, Search, type LucideIcon } from '@lucide/svelte';
   import { fade } from 'svelte/transition';
   import { trapFocus } from '#lib/utils/focusTrap.js';
   import { t } from '#lib/i18n/index.js';
@@ -17,7 +17,7 @@
     children,
   }: {
     title: string;
-    icon: typeof Icon;
+    icon: LucideIcon;
     preview?: string;
     query?: string;
     searchPlaceholder: string;
