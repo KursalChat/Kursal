@@ -142,3 +142,216 @@ async fn pending_ack_roundtrip() {
     clear_pending_ack(&db, &user, &id).await.unwrap();
     assert!(list_pending_ack(&db).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn direct_send_retries_pending_bundle_and_drains_queue_in_order() {
+    use crate::api::send_message_tracked;
+    use crate::contacts::Contact;
+    use crate::crypto::{
+        DEVICE_ID, PreKeyBundleData,
+        messages::{message_receive, message_send},
+        session_initiate,
+    };
+    use crate::first_contact::WireMessage;
+    use crate::network::swarm::SwarmCommand;
+    use crate::storage::get_local_user_id;
+    use libp2p::PeerId;
+    use libsignal_protocol::ProtocolAddress;
+    use std::sync::{Arc, Mutex as StdMutex};
+    use tokio::sync::mpsc;
+
+    let env = TestEnv::new();
+    let alice = crate::identity::init(&env.db_path("da"), &env.keychain_config(), env.data_dir())
+        .await
+        .unwrap();
+    let bob = crate::identity::init(&env.db_path("db"), &env.keychain_config(), env.data_dir())
+        .await
+        .unwrap();
+
+    let alice_id = get_local_user_id(&alice).unwrap();
+    let bob_id = get_local_user_id(&bob).unwrap();
+    let alice_addr = ProtocolAddress::new(hex::encode(alice_id.0), DEVICE_ID);
+    let bob_addr = ProtocolAddress::new(hex::encode(bob_id.0), DEVICE_ID);
+
+    let alice_bundle = PreKeyBundleData::build_pre_key_bundle(alice.clone())
+        .await
+        .unwrap();
+    let bob_bundle = PreKeyBundleData::build_pre_key_bundle(bob.clone())
+        .await
+        .unwrap();
+    session_initiate(bob.clone(), alice_bundle, &alice_addr)
+        .await
+        .unwrap();
+    session_initiate(alice.clone(), bob_bundle, &bob_addr)
+        .await
+        .unwrap();
+
+    let m1_id = MessageId::new();
+    let m2_id = MessageId::new();
+    let m3_id = MessageId::new();
+    let m4_id = MessageId::new();
+
+    let mut m1 = text_stored(m1_id, Direction::Sent, MessageStatus::Sending, 100);
+    m1.contact_id = bob_id.clone();
+    m1.payload = KursalMessage::Text(TextMessage {
+        id: m1_id,
+        content: "m1-pending-bundle".into(),
+        timestamp: 100,
+        reply_to: None,
+    });
+    m1.save(&alice).unwrap();
+
+    let m2_payload = KursalMessage::Text(TextMessage {
+        id: m2_id,
+        content: "m2-send-queue".into(),
+        timestamp: 101,
+        reply_to: None,
+    });
+    let m2_ct = message_send(alice.clone(), &bob_addr, &m2_payload.serialize().unwrap())
+        .await
+        .unwrap();
+    let mut m2 = text_stored(m2_id, Direction::Sent, MessageStatus::Sending, 101);
+    m2.contact_id = bob_id.clone();
+    m2.payload = m2_payload;
+    m2.save(&alice).unwrap();
+
+    let mut offline = OfflineState::default();
+    offline.pending_bundles.push(PendingBundle {
+        counter: 0,
+        bytes: vec![],
+        created_at: 100,
+        tag: [1u8; 32],
+        message_ids: vec![m1_id],
+    });
+    offline.send_queue.push(QueuedDr {
+        message_id: Some(m2_id),
+        ciphertext: m2_ct,
+    });
+
+    let bob_peer = PeerId::random();
+    let contact = Contact {
+        user_id: bob_id.clone(),
+        display_name: "Bob".into(),
+        peer_id: bob_peer.to_base58(),
+        avatar: None,
+        identity_pub_key: vec![],
+        dilithium_pub_key: vec![],
+        known_addresses: vec![],
+        verified: true,
+        profile_shared: false,
+        blocked: false,
+        created_at: 1,
+        offline,
+    };
+    contact.save(&alice).unwrap();
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+    let sent_wires: Arc<StdMutex<Vec<Vec<u8>>>> = Arc::new(StdMutex::new(Vec::new()));
+    let sent_wires_clone = sent_wires.clone();
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async move {
+            let _swarm = tokio::task::spawn_local(async move {
+                while let Some(cmd) = cmd_rx.recv().await {
+                    match cmd {
+                        SwarmCommand::IsPeerConnected { reply_tx, .. } => {
+                            let _ = reply_tx.send(true);
+                        }
+                        SwarmCommand::SendMessage { data, .. } => {
+                            sent_wires_clone.lock().unwrap().push(data);
+                        }
+                        _ => {}
+                    }
+                }
+            });
+
+            let (first_drain, second_drain) = tokio::join!(
+                crate::messaging::offline::deliver_queue_direct(
+                    &bob_id,
+                    &cmd_tx,
+                    alice.clone(),
+                    None,
+                ),
+                crate::messaging::offline::deliver_queue_direct(
+                    &bob_id,
+                    &cmd_tx,
+                    alice.clone(),
+                    None,
+                ),
+            );
+            assert_eq!(first_drain.unwrap() + second_drain.unwrap(), 1);
+
+            let m3_payload = KursalMessage::Text(TextMessage {
+                id: m3_id,
+                content: "m3-direct".into(),
+                timestamp: 102,
+                reply_to: None,
+            });
+            let (id3, queued3) = send_message_tracked(
+                m3_payload,
+                &Contact::load(&alice, &bob_id).unwrap().unwrap(),
+                alice.clone(),
+                &cmd_tx,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(id3, Some(m3_id));
+            assert!(!queued3);
+
+            // A second direct send immediately after must not re-send m1 again (cooldown).
+            let m4_payload = KursalMessage::Text(TextMessage {
+                id: m4_id,
+                content: "m4-direct".into(),
+                timestamp: 103,
+                reply_to: None,
+            });
+            let (id4, queued4) = send_message_tracked(
+                m4_payload,
+                &Contact::load(&alice, &bob_id).unwrap().unwrap(),
+                alice.clone(),
+                &cmd_tx,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(id4, Some(m4_id));
+            assert!(!queued4);
+
+            // send_queue was drained and m2 has a pending ACK deadline armed.
+            let after = Contact::load(&alice, &bob_id).unwrap().unwrap();
+            assert!(after.offline.send_queue.is_empty());
+            let pending_acks = list_pending_ack(&alice).await.unwrap();
+            assert!(pending_acks.iter().any(|(_, id, _)| *id == m2_id));
+            assert!(pending_acks.iter().any(|(_, id, _)| *id == m3_id));
+            assert!(pending_acks.iter().any(|(_, id, _)| *id == m4_id));
+        })
+        .await;
+
+    let frames = sent_wires.lock().unwrap().clone();
+    assert_eq!(frames.len(), 4, "expected m1, m2, m3, m4 on the wire");
+
+    let mut decoded_texts = Vec::new();
+    for frame in frames {
+        let WireMessage::Encrypted(ct) = bincode::deserialize(&frame).unwrap() else {
+            panic!("expected WireMessage::Encrypted");
+        };
+        let pt = message_receive(bob.clone(), &alice_addr, &ct)
+            .await
+            .unwrap();
+        let KursalMessage::Text(txt) = KursalMessage::deserialize(&pt).unwrap() else {
+            panic!("expected Text");
+        };
+        decoded_texts.push(txt.content);
+    }
+    assert_eq!(
+        decoded_texts,
+        vec![
+            "m1-pending-bundle",
+            "m2-send-queue",
+            "m3-direct",
+            "m4-direct"
+        ]
+    );
+}

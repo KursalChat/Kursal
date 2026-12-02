@@ -324,6 +324,8 @@ impl LtcState {
 
             let my_bundle = PreKeyBundleData::build_pre_key_bundle(db.clone()).await?;
             let dilithium_pub_key = get_dilithium_pub(&db)?;
+            let offline =
+                new_offline_state(&db, &identity_key_bytes, &classical_secret, &pq_secret).await?;
 
             // now build bundle back
             let response = ContactResponse {
@@ -342,29 +344,42 @@ impl LtcState {
 
             let tag = ltc_rendezvous_tag(&payload.payload_id, &payload.dilithium_pub_key);
 
-            // The rendezvous lookup runs alongside the first attempt so the retry can
-            // start the moment the baked-in peer times out.
-            let (attempt, pointer) = tokio::join!(
-                deliver_response(
-                    &payload.peer_id,
-                    &payload.relay_addresses,
-                    payload.payload_id,
-                    &response_bytes,
-                    &swarm.cmd_tx,
-                ),
-                fetch_ltc_pointer(
-                    &tag,
-                    &payload.dilithium_pub_key,
-                    payload.payload_id,
-                    &swarm.cmd_tx,
-                ),
+            // The rendezvous lookup runs alongside the first attempt
+            let attempt_fut = deliver_response(
+                &payload.peer_id,
+                &payload.relay_addresses,
+                payload.payload_id,
+                &response_bytes,
+                &swarm.cmd_tx,
             );
+            let pointer_fut = fetch_ltc_pointer(
+                &tag,
+                &payload.dilithium_pub_key,
+                payload.payload_id,
+                &swarm.cmd_tx,
+            );
+            tokio::pin!(attempt_fut);
+            tokio::pin!(pointer_fut);
+
+            let mut cached_pointer: Option<Result<Option<LtcPointer>>> = None;
+            let attempt = loop {
+                tokio::select! {
+                    res = &mut attempt_fut => break res,
+                    ptr = &mut pointer_fut, if cached_pointer.is_none() => {
+                        cached_pointer = Some(ptr);
+                    }
+                }
+            };
 
             let (peer_id, known_addresses) = match attempt {
                 Ok(()) => (payload.peer_id.clone(), payload.relay_addresses.clone()),
                 // The publisher answered and refused. Retrying finds the same answer.
                 Err(refused @ KursalError::Identity(_)) => return Err(refused),
                 Err(unreachable) => {
+                    let pointer = match cached_pointer {
+                        Some(ptr) => ptr,
+                        None => pointer_fut.await,
+                    };
                     let Some(pointer) = pointer.ok().flatten() else {
                         return Err(unreachable);
                     };
@@ -407,8 +422,7 @@ impl LtcState {
                 profile_shared: false,
                 blocked: false,
                 created_at: now,
-                offline: new_offline_state(&db, &identity_key_bytes, &classical_secret, &pq_secret)
-                    .await?,
+                offline,
             };
 
             contact.save(&db)?;

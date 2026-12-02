@@ -27,13 +27,13 @@ use libp2p::PeerId;
 use libsignal_protocol::{IdentityKeyStore, ProtocolAddress};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     str::FromStr,
     sync::{
         Arc, LazyLock, Mutex as StdMutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex as TokioMutex, mpsc::Sender};
 use zeroize::{Zeroize, Zeroizing};
@@ -275,6 +275,30 @@ static OFFLINE_LOCKS: LazyLock<StdMutex<HashMap<[u8; 32], Arc<TokioMutex<()>>>>>
 static FLUSH_SCHEDULED: LazyLock<StdMutex<HashMap<[u8; 32], Arc<AtomicBool>>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 
+static PENDING_DIRECT_RETRY: LazyLock<StdMutex<HashMap<MessageId, Instant>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn claim_pending_direct_retry(id: &MessageId) -> bool {
+    let now = Instant::now();
+    let window = Duration::from_secs(DIRECT_ACK_DEADLINE_SECS);
+    let mut map = PENDING_DIRECT_RETRY.lock_recover();
+    if map
+        .get(id)
+        .is_some_and(|last| now.saturating_duration_since(*last) < window)
+    {
+        return false;
+    }
+    if map.len() >= 512 {
+        map.retain(|_, last| now.saturating_duration_since(*last) < window);
+    }
+    map.insert(*id, now);
+    true
+}
+
+fn clear_pending_direct_retry(id: &MessageId) {
+    PENDING_DIRECT_RETRY.lock_recover().remove(id);
+}
+
 fn offline_lock_for(user_id: &UserId) -> Arc<TokioMutex<()>> {
     let mut map = OFFLINE_LOCKS.lock_recover();
     map.entry(user_id.0)
@@ -448,79 +472,191 @@ pub async fn flush_now(
     flush_now_locked(&mut contact, cmd_tx, db, event_tx).await
 }
 
+async fn deliver_pending_bundles_direct(
+    user_id: &UserId,
+    cmd_tx: &Sender<SwarmCommand>,
+    db: &SharedDatabase,
+) -> Result<bool> {
+    let snapshot = {
+        let lock = offline_lock_for(user_id);
+        let _guard = lock.lock().await;
+        let Some(contact) = Contact::load(db, user_id)? else {
+            return Ok(false);
+        };
+        if contact.offline.pending_bundles.is_empty() {
+            return Ok(true);
+        }
+        let mut seen = HashSet::new();
+        let mut pending_ids = Vec::new();
+        for bundle in &contact.offline.pending_bundles {
+            for id in &bundle.message_ids {
+                if seen.insert(*id) {
+                    pending_ids.push(*id);
+                }
+            }
+        }
+        (contact.peer_id, contact.known_addresses, pending_ids)
+    };
+
+    let (peer_id_str, known_addresses, pending_ids) = snapshot;
+    let Ok(peer_id) = PeerId::from_str(&peer_id_str) else {
+        return Ok(false);
+    };
+    if !is_peer_connected(cmd_tx, peer_id).await {
+        return Ok(false);
+    }
+    if pending_ids.is_empty() {
+        return Ok(true);
+    }
+
+    let addresses = routable_multiaddrs(&known_addresses)?;
+    let address = ProtocolAddress::new(hex::encode(user_id.0), DEVICE_ID);
+    let contact_dbg = hex::encode(user_id.0);
+    let mut resent = 0usize;
+
+    for msg_id in pending_ids {
+        let Some(msg) = StoredMessage::load(db, user_id, &msg_id)? else {
+            continue;
+        };
+        if !matches!(msg.status, MessageStatus::Sending) {
+            continue;
+        }
+
+        let serialized = msg.payload.serialize()?;
+        if !claim_pending_direct_retry(&msg_id) {
+            continue;
+        }
+        let ciphertext = match message_send(db.clone(), &address, &serialized).await {
+            Ok(ciphertext) => ciphertext,
+            Err(err) => {
+                clear_pending_direct_retry(&msg_id);
+                return Err(err);
+            }
+        };
+        let data = match bincode::serialize(&WireMessage::Encrypted(ciphertext)) {
+            Ok(data) => data,
+            Err(err) => {
+                clear_pending_direct_retry(&msg_id);
+                return Err(err.into());
+            }
+        };
+        if let Err(err) = cmd_tx
+            .send(SwarmCommand::SendMessage {
+                peer_id,
+                data,
+                addresses: addresses.clone(),
+            })
+            .await
+        {
+            clear_pending_direct_retry(&msg_id);
+            log::warn!(
+                "[offline] pending bundle direct retry contact={contact_dbg} send failed: {err}"
+            );
+            return Ok(false);
+        }
+        resent += 1;
+    }
+
+    if resent > 0 {
+        log::info!(
+            "[offline] pending bundle direct retry contact={contact_dbg} resent={resent} peer={peer_id}"
+        );
+    }
+
+    Ok(true)
+}
+
 pub async fn deliver_queue_direct(
     user_id: &UserId,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
     event_tx: Option<&Sender<AppEvent>>,
 ) -> Result<usize> {
-    let lock = offline_lock_for(user_id);
-    let _guard = lock.lock().await;
-
-    let Some(mut contact) = Contact::load(&db, user_id)? else {
-        return Ok(0);
-    };
-    if contact.offline.send_queue.is_empty() {
+    if !deliver_pending_bundles_direct(user_id, cmd_tx, &db).await? {
         return Ok(0);
     }
 
-    if !contact.offline.pending_bundles.is_empty() {
-        log::debug!(
-            "[offline] direct drain held for contact={} bundles={} queue={}",
-            hex::encode(contact.user_id.0),
-            contact.offline.pending_bundles.len(),
-            contact.offline.send_queue.len()
-        );
-        return Ok(0);
-    }
+    let (sent, drained, drained_ids) = {
+        let lock = offline_lock_for(user_id);
+        let _guard = lock.lock().await;
 
-    let Ok(peer_id) = PeerId::from_str(&contact.peer_id) else {
-        return Ok(0);
-    };
-    if !is_peer_connected(cmd_tx, peer_id).await {
-        return Ok(0);
-    }
-
-    let contact_dbg = hex::encode(contact.user_id.0);
-    let addresses = routable_multiaddrs(&contact.known_addresses)?;
-    let queued = contact.offline.send_queue.len();
-
-    let mut sent = 0usize;
-    for entry in &contact.offline.send_queue {
-        let wire = WireMessage::Encrypted(entry.ciphertext.clone());
-        if let Err(err) = cmd_tx
-            .send(SwarmCommand::SendMessage {
-                peer_id,
-                data: bincode::serialize(&wire)?,
-                addresses: addresses.clone(),
-            })
-            .await
-        {
-            log::warn!("[offline] direct drain contact={contact_dbg} send failed: {err}");
-            break;
+        let Some(mut contact) = Contact::load(&db, user_id)? else {
+            return Ok(0);
+        };
+        if contact.offline.send_queue.is_empty() {
+            return Ok(0);
         }
-        sent += 1;
-    }
 
-    if sent == 0 {
-        return Ok(0);
-    }
+        let Ok(peer_id) = PeerId::from_str(&contact.peer_id) else {
+            return Ok(0);
+        };
+        if !is_peer_connected(cmd_tx, peer_id).await {
+            return Ok(0);
+        }
 
-    contact.offline.send_queue.drain(..sent);
-    let drained = contact.offline.send_queue.is_empty();
-    if drained {
-        contact.offline.queue_first_at = None;
-    }
-    contact.save_offline_if_exists(&db)?;
+        let contact_dbg = hex::encode(contact.user_id.0);
+        let addresses = routable_multiaddrs(&contact.known_addresses)?;
+        let queued = contact.offline.send_queue.len();
 
-    log::info!(
-        "[offline] direct drain contact={contact_dbg} delivered={sent}/{queued} peer={peer_id}"
-    );
+        let mut sent = 0usize;
+        for entry in &contact.offline.send_queue {
+            let wire = WireMessage::Encrypted(entry.ciphertext.clone());
+            if let Err(err) = cmd_tx
+                .send(SwarmCommand::SendMessage {
+                    peer_id,
+                    data: bincode::serialize(&wire)?,
+                    addresses: addresses.clone(),
+                })
+                .await
+            {
+                log::warn!("[offline] direct drain contact={contact_dbg} send failed: {err}");
+                break;
+            }
+            sent += 1;
+        }
+
+        if sent == 0 {
+            return Ok(0);
+        }
+
+        let drained_ids: Vec<MessageId> = contact
+            .offline
+            .send_queue
+            .drain(..sent)
+            .filter_map(|entry| entry.message_id)
+            .collect();
+        let drained = contact.offline.send_queue.is_empty();
+        if drained {
+            contact.offline.queue_first_at = None;
+        }
+        contact.save_offline_if_exists(&db)?;
+
+        log::info!(
+            "[offline] direct drain contact={contact_dbg} delivered={sent}/{queued} peer={peer_id}"
+        );
+
+        (sent, drained, drained_ids)
+    };
+
+    if !drained_ids.is_empty() {
+        let now = get_timestamp_secs()?;
+        for msg_id in drained_ids {
+            schedule_direct_ack_deadline(
+                user_id.clone(),
+                msg_id,
+                now,
+                cmd_tx.clone(),
+                db.clone(),
+                event_tx.cloned(),
+            )
+            .await;
+        }
+    }
 
     if drained && let Some(tx) = event_tx {
         tx.send(AppEvent::OfflineQueueDrained {
-            contact_id: contact.user_id.clone(),
-            finalized_deletes: take_finalized_deletes(&db, &contact.user_id).await,
+            contact_id: user_id.clone(),
+            finalized_deletes: take_finalized_deletes(&db, user_id).await,
         })
         .await
         .ok();
@@ -560,6 +696,7 @@ pub async fn ack_delivered(
     message_id: &MessageId,
     db: &SharedDatabase,
 ) -> Result<bool> {
+    clear_pending_direct_retry(message_id);
     let msg_id = *message_id;
     Ok(
         update_offline(db, user_id, move |o| Ok(drop_acked_bundles(o, &msg_id)))

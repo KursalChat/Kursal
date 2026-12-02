@@ -94,22 +94,45 @@ pub async fn send_message_tracked(
         return Ok((None, false));
     }
 
+    let connected = if ephemeral {
+        true
+    } else {
+        ensure_connected_brief(cmd_tx, peer_id, &contact.known_addresses).await
+    };
+
+    let mut offline_snapshot = None;
+    if !ephemeral
+        && connected
+        && (!contact.offline.pending_bundles.is_empty() || !contact.offline.send_queue.is_empty())
+    {
+        if let Err(err) = crate::messaging::offline::deliver_queue_direct(
+            &contact.user_id,
+            cmd_tx,
+            db.clone(),
+            app_event_tx,
+        )
+        .await
+        {
+            log::warn!("[send] offline direct retry failed: {err}");
+        }
+        if content.target_message_id().is_some() {
+            offline_snapshot = Contact::load(&db, &contact.user_id)?.map(|c| c.offline);
+        }
+    }
+
     let ciphertext = message_send(db.clone(), &address, &serialized).await?;
     log::info!(
         "[send] encrypted kind={kind} msg_id={msg_id_dbg} dr_ct_len={}",
         ciphertext.len()
     );
 
-    let connected = ensure_connected_brief(cmd_tx, peer_id, &contact.known_addresses).await;
-
+    let offline_state = offline_snapshot.as_ref().unwrap_or(&contact.offline);
     let target_undelivered = content.target_message_id().is_some_and(|target| {
-        contact
-            .offline
+        offline_state
             .send_queue
             .iter()
             .any(|q| q.message_id == Some(target))
-            || contact
-                .offline
+            || offline_state
                 .pending_bundles
                 .iter()
                 .any(|b| b.message_ids.contains(&target))
@@ -282,15 +305,17 @@ pub async fn send_message_tracked(
             .ok();
     }
 
-    crate::messaging::offline::schedule_direct_ack_deadline(
-        contact.user_id.clone(),
-        msg_id,
-        now,
-        cmd_tx.clone(),
-        db.clone(),
-        app_event_tx.cloned(),
-    )
-    .await;
+    if deliver_direct {
+        crate::messaging::offline::schedule_direct_ack_deadline(
+            contact.user_id.clone(),
+            msg_id,
+            now,
+            cmd_tx.clone(),
+            db.clone(),
+            app_event_tx.cloned(),
+        )
+        .await;
+    }
 
     Ok((Some(msg_id), queued_offline))
 }

@@ -83,6 +83,12 @@ pub struct FileDetailsDto {
     pub autodownload_path: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LtcFollowRotations {
+    pub enabled: bool,
+}
+
 #[derive(Serialize, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CallDetailsDto {
@@ -269,16 +275,23 @@ pub struct OtpResponse {
     pub otp: String,
 }
 
-#[derive(Serialize, Clone, Copy)]
+#[derive(Serialize, Deserialize, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub enum LtcPointerState {
-    Disabled,
-    Pending,
-    Published,
-    Failed,
+pub struct LtcLimits {
+    pub max_uses: Option<u32>,
+    pub ttl_secs: Option<u64>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Copy, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LtcPointerState {
+    Disabled = 0,
+    Pending = 1,
+    Published = 2,
+    Failed = 3,
+}
+
+#[derive(Serialize, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LtcStatusDto {
     pub payload_id: String,
