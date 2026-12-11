@@ -3,7 +3,7 @@
 Kursal uses [Conventional Commits](https://www.conventionalcommits.org/). Keep it simple:
 
 ```
-type: short summary in imperative mood
+type: short summary
 ```
 
 ## Types
@@ -28,4 +28,9 @@ type: short summary in imperative mood
 - ≤ 100 chars
 - breaking change: add `!` after the type (`feat!: ...`)
 
-A `commit-msg` git hook checks this locally; CI checks it again on every PR. See [CONTRIBUTING.md](../CONTRIBUTING.md) to activate the hook.
+A `commit-msg` git hook checks this locally. CI checks it again on every PR. See [CONTRIBUTING.md](../CONTRIBUTING.md) to activate the hook.
+
+Frequently used:
+- `chore(deps)` when updating dependencies
+- `chore(release)` when releasing a version
+- `chore(i18n)` when adding translations

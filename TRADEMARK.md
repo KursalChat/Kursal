@@ -2,7 +2,7 @@
 
 The Kursal source code is licensed under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only).
 
-This file covers what the license does **not** grant. Section 7(e) of the AGPL expressly allows a licensor to decline to grant rights under trademark law, and that is what this document does.
+This file covers what the license does **not** grant.
 
 ## Not covered by the AGPL
 

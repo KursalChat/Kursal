@@ -47,8 +47,6 @@ powershell -c "irm kursal.chat/install.ps1 | iex"
 
 Or [download manually](https://app.kursal.chat).
 
-> [!WARNING]
-> This software has not been independently audited. Use at your own risk.
 
 ## Roadmap
 
@@ -56,7 +54,7 @@ We're a small team, but you can follow what features we're building on the [prog
 
 ## Contributing
 
-Every kind of help counts.
+Every kind of help counts :)
 
 - **Code** - Rust core, Svelte frontend. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Run a relay** - more relays means a faster, harder-to-censor network. See [RELAY.md](./docs/RELAY.md).
