@@ -34,6 +34,7 @@ pub mod android_ble;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod background;
 pub mod benchmark;
+pub mod cli_install;
 pub mod commands;
 pub mod core_event;
 pub mod deep_link;
@@ -641,6 +642,8 @@ pub fn run() {
             commands::get_local_api_config,
             commands::set_local_api_config,
             commands::generate_local_api_token,
+            commands::get_cli_install_status,
+            commands::set_cli_installed,
             commands::delete_all_local_data,
             commands::clear_message_history,
             commands::get_peer_rotation_interval,

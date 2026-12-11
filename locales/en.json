@@ -1193,6 +1193,16 @@
       "creditArt": "Art",
       "successApiSaved": "Local API saved. Restart Kursal to apply changes.",
       "successNewToken": "New token generated. Copy it now.",
+      "cliCard": "Command-line access",
+      "cliDescription": "Add a kursal command to your terminal.",
+      "cliRow": "Terminal command",
+      "cliNotInstalled": "Creates a link at {path}. Its folder must be in your PATH.",
+      "cliInstalled": "Linked at {path}.",
+      "installCliButton": "Install",
+      "uninstallCliButton": "Uninstall",
+      "successCliInstalled": "Terminal command installed.",
+      "successCliUninstalled": "Terminal command removed.",
+      "errorCli": "Could not update the terminal command.",
       "errorCopyFailed": "Copy failed."
     }
   },

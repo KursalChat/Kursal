@@ -53,6 +53,13 @@ export interface LocalApiConfig {
   port: number;
 }
 
+export type CliLinkState = 'unsupported' | 'notInstalled' | 'installed';
+
+export interface CliInstallStatus {
+  state: CliLinkState;
+  path: string | null;
+}
+
 export const getPeerRotationInterval = (): Promise<PeerRotationInterval> =>
   invoke('get_peer_rotation_interval');
 export const setPeerRotationInterval = (interval: PeerRotationInterval): Promise<void> =>
@@ -191,3 +198,7 @@ export const getLocalApiConfig = (): Promise<LocalApiConfig> => invoke('get_loca
 export const setLocalApiConfig = (config: LocalApiConfig): Promise<void> =>
   invoke('set_local_api_config', { config });
 export const generateLocalApiToken = (): Promise<string> => invoke('generate_local_api_token');
+export const getCliInstallStatus = (): Promise<CliInstallStatus> =>
+  invoke('get_cli_install_status');
+export const setCliInstalled = (installed: boolean): Promise<CliInstallStatus> =>
+  invoke('set_cli_installed', { installed });

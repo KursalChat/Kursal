@@ -43,6 +43,7 @@ interface Args {
   maxUses?: number | null;
   ttlSecs?: number | null;
   enabled?: boolean;
+  installed?: boolean;
   url?: string;
 }
 
@@ -58,6 +59,7 @@ const transfers = new Map<string, Timer>();
 const calls = new Map<string, { connectedAt: number | null; timers: Timer[] }>();
 const warned = new Set<string>();
 let statsTimer: Timer | null = null;
+let mockCliInstalled = false;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -577,6 +579,17 @@ function command(cmd: string, a: Args): unknown {
       return { enabled: false, hostOnNetwork: false, port: 3030 };
     case 'generate_local_api_token':
       return randomHex(24);
+    case 'set_cli_installed':
+      mockCliInstalled = a.installed ?? false;
+      return {
+        state: mockCliInstalled ? 'installed' : 'notInstalled',
+        path: '/home/mock/.local/bin/kursal',
+      };
+    case 'get_cli_install_status':
+      return {
+        state: mockCliInstalled ? 'installed' : 'notInstalled',
+        path: '/home/mock/.local/bin/kursal',
+      };
     case 'get_ui_state':
       return uiState.get(a.key ?? '') ?? null;
     case 'set_ui_state':

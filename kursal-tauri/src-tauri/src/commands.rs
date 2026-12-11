@@ -498,6 +498,16 @@ pub async fn generate_local_api_token(state: tauri::State<'_, AppState>) -> Resu
 }
 
 #[tauri::command]
+pub async fn get_cli_install_status() -> Result<crate::cli_install::CliInstallStatus> {
+    crate::cli_install::status()
+}
+
+#[tauri::command]
+pub async fn set_cli_installed(installed: bool) -> Result<crate::cli_install::CliInstallStatus> {
+    crate::cli_install::set_installed(installed)
+}
+
+#[tauri::command]
 pub async fn delete_all_local_data(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,

@@ -12,6 +12,7 @@
     Activity,
     KeyRound,
     BookOpen,
+    Terminal,
   } from '@lucide/svelte';
   import { getVersion } from '@tauri-apps/api/app';
   import { openUrl } from '@tauri-apps/plugin-opener';
@@ -25,8 +26,11 @@
     setUpdateChannel,
     getBackgroundMode,
     setBackgroundMode,
+    getCliInstallStatus,
+    setCliInstalled,
     type UpdateChannel,
     type LocalApiConfig,
+    type CliInstallStatus,
   } from '#lib/api/settings.js';
   import { isMobile } from '#lib/api/window.js';
   import { settingsState } from '#lib/state/settings.svelte.js';
@@ -75,6 +79,8 @@
   let newToken = $state<string | null>(null);
   let tokenVisible = $state(false);
   let generatingToken = $state(false);
+  let cliStatus = $state<CliInstallStatus | null>(null);
+  let cliBusy = $state(false);
 
   let benchmarks = $state<BenchmarkMeta[]>([]);
   let openId = $state<string | null>(null);
@@ -127,6 +133,11 @@
       /* default true */
     }
     if (!isMobile) {
+      try {
+        cliStatus = await getCliInstallStatus();
+      } catch (e) {
+        log.error('CLI install status unavailable:', e);
+      }
       try {
         const { isEnabled } = await import('@tauri-apps/plugin-autostart');
         autostart = await isEnabled();
@@ -264,6 +275,44 @@
       flash: copiedToken,
       errorKey: 'settings.advanced.errorCopyFailed',
     });
+  }
+
+  const CLI_STATE_KEYS = {
+    notInstalled: 'settings.advanced.cliNotInstalled',
+    installed: 'settings.advanced.cliInstalled',
+  } as const;
+
+  const cliAvailable = $derived(cliStatus !== null && cliStatus.state !== 'unsupported');
+  const cliInstalled = $derived(cliStatus?.state === 'installed');
+  const cliRowDescription = $derived(
+    cliStatus && cliStatus.state !== 'unsupported'
+      ? t(CLI_STATE_KEYS[cliStatus.state], { path: cliStatus.path ?? '' })
+      : ''
+  );
+
+  async function toggleCli() {
+    const install = !cliInstalled;
+    cliBusy = true;
+    try {
+      cliStatus = await setCliInstalled(install);
+      notifications.push(
+        t(
+          install
+            ? 'settings.advanced.successCliInstalled'
+            : 'settings.advanced.successCliUninstalled'
+        ),
+        'success'
+      );
+    } catch (e) {
+      notifyError(e, 'settings.advanced.errorCli');
+      try {
+        cliStatus = await getCliInstallStatus();
+      } catch {
+        /* keep last known state */
+      }
+    } finally {
+      cliBusy = false;
+    }
   }
 
   async function openLink(url: string) {
@@ -460,6 +509,24 @@
     >
   {/snippet}
 </SettingCard>
+
+{#if cliAvailable}
+  <SettingCard
+    title={t('settings.advanced.cliCard')}
+    description={t('settings.advanced.cliDescription')}
+  >
+    <SettingRow title={t('settings.advanced.cliRow')} description={cliRowDescription}>
+      <Button variant="secondary" loading={cliBusy} onclick={toggleCli}>
+        <Terminal size={13} />
+        {t(
+          cliInstalled
+            ? 'settings.advanced.uninstallCliButton'
+            : 'settings.advanced.installCliButton'
+        )}
+      </Button>
+    </SettingRow>
+  </SettingCard>
+{/if}
 
 <SettingCard
   title={t('settings.advanced.benchmarksCard')}
