@@ -21,7 +21,7 @@
   import { callState } from '#lib/state/call.svelte.js';
   import { setBadgeCount, setTrayUnread } from '#lib/api/window.js';
   import { uiState } from '#lib/state/ui.svelte.js';
-  import type { PeerIdHolderPayload } from '#lib/types.js';
+  import type { ContactRemovedPayload } from '#lib/types.js';
   import { t, dateLocale } from '#lib/i18n/index.js';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { confirmDialog } from '#lib/state/confirm.svelte.js';
@@ -69,8 +69,8 @@
       await profileState.load();
 
       try {
-        const fn = await listen<PeerIdHolderPayload>('contact_removed', (e) => {
-          const removedId = e.payload.peerId;
+        const fn = await listen<ContactRemovedPayload>('contact_removed', (e) => {
+          const removedId = e.payload.contactId;
           contactsState.remove(removedId);
           if (currentChatId === removedId) {
             goto('/', { replaceState: true });

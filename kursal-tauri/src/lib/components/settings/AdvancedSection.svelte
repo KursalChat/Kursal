@@ -33,6 +33,11 @@
     type CliInstallStatus,
   } from '#lib/api/settings.js';
   import { isMobile } from '#lib/api/window.js';
+  import {
+    getKeepConnected,
+    setKeepConnected,
+    type KeepConnected,
+  } from '#lib/api/androidBackground.js';
   import { settingsState } from '#lib/state/settings.svelte.js';
   import { confirmDialog } from '#lib/state/confirm.svelte.js';
   import { notifications } from '#lib/state/notifications.svelte.js';
@@ -60,6 +65,14 @@
   let autostartSupported = $state(true);
   let autostartReady = $state(false);
   let autostartBusy = $state(false);
+  let keepConnected = $state(getKeepConnected());
+
+  const keepConnectedOptions = $derived([
+    { value: '0' as KeepConnected, label: t('settings.advanced.keepConnectedOff') },
+    { value: '30' as KeepConnected, label: t('settings.advanced.keepConnected30m') },
+    { value: '60' as KeepConnected, label: t('settings.advanced.keepConnected1h') },
+    { value: '120' as KeepConnected, label: t('settings.advanced.keepConnected2h') },
+  ]);
 
   const channelOptions = $derived([
     {
@@ -212,6 +225,15 @@
         setBackgroundMode,
         value
       );
+    } catch (e) {
+      notifyError(e);
+    }
+  }
+
+  function handleKeepConnected(value: KeepConnected) {
+    try {
+      setKeepConnected(value);
+      keepConnected = value;
     } catch (e) {
       notifyError(e);
     }
@@ -374,6 +396,20 @@
         checked={backgroundMode}
         onchange={handleBackgroundMode}
         ariaLabel={t('settings.advanced.backgroundAriaLabel')}
+      />
+    </SettingRow>
+  </SettingCard>
+{:else if keepConnected !== null}
+  <SettingCard title={t('settings.advanced.backgroundCard')}>
+    <SettingRow
+      title={t('settings.advanced.keepConnectedRow')}
+      description={t('settings.advanced.keepConnectedDescription')}
+    >
+      <Segmented
+        value={keepConnected}
+        options={keepConnectedOptions}
+        onchange={handleKeepConnected}
+        size="sm"
       />
     </SettingRow>
   </SettingCard>

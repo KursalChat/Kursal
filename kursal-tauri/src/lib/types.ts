@@ -126,8 +126,8 @@ export interface NearbyRequestPayload {
   sessionName: string;
 }
 
-export interface PeerIdHolderPayload {
-  peerId: string;
+export interface ContactRemovedPayload {
+  contactId: string;
 }
 
 export interface NetworkOnlinePayload {

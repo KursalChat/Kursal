@@ -60,6 +60,7 @@
   import { networkState } from '#lib/state/network.svelte.js';
   import { appFocusState } from '#lib/state/appFocus.svelte.js';
   import { initAndroidInsets } from '#lib/utils/android-insets.js';
+  import { setKeepConnectedStrings } from '#lib/api/androidBackground.js';
 
   initAndroidInsets();
 
@@ -166,6 +167,15 @@
     const callActive = callState.status !== 'idle';
     const transferActive = messagesState.hasActiveTransfers;
     void setBusyState(callActive, transferActive).catch(() => {});
+  });
+
+  $effect(() => {
+    setKeepConnectedStrings({
+      title: t('notifications.keepConnectedTitle'),
+      text: t('notifications.keepConnectedText'),
+      channelName: t('notifications.keepConnectedChannel'),
+      channelDescription: t('notifications.keepConnectedChannelDescription'),
+    });
   });
 
   const CLOSE_EXPLAINER_KEY = 'kursal_close_explainer_seen';

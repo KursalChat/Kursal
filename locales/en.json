@@ -23,7 +23,11 @@
     "unknownSender": "Someone",
     "testSenderName": "Test User",
     "testBody": "This is a test message from Kursal.",
-    "testOffBody": "Notifications are set to Off: real messages will not show up."
+    "testOffBody": "Notifications are set to Off: real messages will not show up.",
+    "keepConnectedTitle": "Staying connected",
+    "keepConnectedText": "Messages and calls reach you until the timer runs out.",
+    "keepConnectedChannel": "Background connection",
+    "keepConnectedChannelDescription": "Shown while Kursal stays reachable after you leave the app."
   },
   "commandPalette": {
     "ariaLabel": "Command menu",
@@ -1128,6 +1132,12 @@
       "backgroundRow": "Keep running in background",
       "backgroundDescription": "When you close the window, Kursal keeps running in the background so you stay reachable and receive messages. A tray icon lets you reopen or quit.",
       "backgroundAriaLabel": "Keep running in background when the window is closed",
+      "keepConnectedRow": "Stay connected in background",
+      "keepConnectedDescription": "How long Kursal stays reachable after you leave it, with a notification showing. After that, messages wait in your mailbox until you open the app.",
+      "keepConnectedOff": "Off",
+      "keepConnected30m": "30 min",
+      "keepConnected1h": "1 h",
+      "keepConnected2h": "2 h",
       "updatesCard": "Updates",
       "checkUpdatesRow": "Check for updates",
       "checkUpdatesDescription": "Look for a newer version of Kursal now.",

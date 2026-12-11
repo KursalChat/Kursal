@@ -19,6 +19,7 @@ class MainActivity : TauriActivity() {
   private val insets = InsetsBridge()
   private val bars = BarsBridge()
   private val perms = PermsBridge()
+  private val background = BackgroundBridge()
   private var webView: WebView? = null
 
   private class PermRequest(val token: String, val permissions: Array<String>)
@@ -33,9 +34,6 @@ class MainActivity : TauriActivity() {
       permInFlight = null
       if (done != null) {
         val granted = result.isNotEmpty() && result.values.all { it }
-        if (granted && done.permissions.contains(Manifest.permission.BLUETOOTH_ADVERTISE)) {
-          startConnectionService()
-        }
         replyPermission(done.token, granted)
       }
       launchNextPermission()
@@ -46,8 +44,18 @@ class MainActivity : TauriActivity() {
     // io.crates.keyring.Keyring.initializeNdkContext(applicationContext)
     super.onCreate(savedInstanceState)
     goEdgeToEdge()
-    startConnectionService()
     takeShareIntent(intent)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    P2pForegroundService.stop(this)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    // A relaunch runs onStop then onStart at once, before startForeground could run.
+    if (!isChangingConfigurations) P2pForegroundService.start(this)
   }
 
   // Android 15+ forces edge-to-edge and ignores all of this
@@ -91,6 +99,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(insets, "__kursalInsets")
     webView.addJavascriptInterface(bars, "__kursalBars")
     webView.addJavascriptInterface(perms, "__kursalPerms")
+    webView.addJavascriptInterface(background, "__kursalBackground")
 
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
       val barInsets = windowInsets.getInsets(
@@ -202,12 +211,21 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  private fun startConnectionService() {
-    val intent = Intent(this, P2pForegroundService::class.java)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      ContextCompat.startForegroundService(this, intent)
-    } else {
-      startService(intent)
+  inner class BackgroundBridge {
+    @JavascriptInterface
+    fun getMinutes(): Int = BackgroundPrefs.minutes(this@MainActivity)
+
+    @JavascriptInterface
+    fun setMinutes(minutes: Int) {
+      BackgroundPrefs.setMinutes(this@MainActivity, minutes)
+    }
+
+    @JavascriptInterface
+    fun setStrings(title: String, text: String, channelName: String, channelDescription: String) {
+      BackgroundPrefs.setStrings(
+        this@MainActivity,
+        BackgroundPrefs.Strings(title, text, channelName, channelDescription),
+      )
     }
   }
 }

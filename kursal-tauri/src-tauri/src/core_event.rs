@@ -33,12 +33,14 @@ fn emitter<S: serde::Serialize + Clone>(
     event: &str,
     payload: S,
 ) {
-    api_handle
-        .send(CoreEventEmitter {
-            event: event.to_string(),
-            payload: serde_json::to_value(payload.clone()).unwrap_or(serde_json::Value::Null),
-        })
-        .ok();
+    if api_handle.receiver_count() > 0 {
+        api_handle
+            .send(CoreEventEmitter {
+                event: event.to_string(),
+                payload: serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null),
+            })
+            .ok();
+    }
 
     handle.emit(event, payload).ok();
 }
@@ -341,7 +343,7 @@ pub async fn handle_core_event(
                 api_handle,
                 "contact_removed",
                 serde_json::json!({
-                    "peerId": hex::encode(contact_id.0),
+                    "contactId": hex::encode(contact_id.0),
                 }),
             );
         }
@@ -544,40 +546,40 @@ pub async fn handle_core_event(
             contact_id,
             sample_rate,
         } => {
-            emitter(
-                handle,
-                api_handle,
-                "call_incoming",
-                serde_json::json!({
-                    "callId": hex::encode(call_id.0),
-                    "contactId": hex::encode(contact_id.0),
-                    "sampleRate": sample_rate
-                }),
-            );
+            handle
+                .emit(
+                    "call_incoming",
+                    serde_json::json!({
+                        "callId": hex::encode(call_id.0),
+                        "contactId": hex::encode(contact_id.0),
+                        "sampleRate": sample_rate
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::CallState { call_id, state } => {
-            emitter(
-                handle,
-                api_handle,
-                "call_state",
-                serde_json::json!({
-                    "callId": hex::encode(call_id.0),
-                    "state": state
-                }),
-            );
+            handle
+                .emit(
+                    "call_state",
+                    serde_json::json!({
+                        "callId": hex::encode(call_id.0),
+                        "state": state
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::CallLevel { mic, remote } => {
-            emitter(
-                handle,
-                api_handle,
-                "call_level",
-                serde_json::json!({
-                    "mic": mic,
-                    "remote": remote
-                }),
-            );
+            handle
+                .emit(
+                    "call_level",
+                    serde_json::json!({
+                        "mic": mic,
+                        "remote": remote
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::CallEnded {
@@ -585,16 +587,16 @@ pub async fn handle_core_event(
             reason,
             duration_ms,
         } => {
-            emitter(
-                handle,
-                api_handle,
-                "call_ended",
-                serde_json::json!({
-                    "callId": hex::encode(call_id.0),
-                    "reason": reason,
-                    "durationMs": duration_ms
-                }),
-            );
+            handle
+                .emit(
+                    "call_ended",
+                    serde_json::json!({
+                        "callId": hex::encode(call_id.0),
+                        "reason": reason,
+                        "durationMs": duration_ms
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::VideoLocalState {
@@ -604,18 +606,18 @@ pub async fn handle_core_event(
             height,
             camera_id,
         } => {
-            emitter(
-                handle,
-                api_handle,
-                "video_local_state",
-                serde_json::json!({
-                    "active": active,
-                    "codec": codec,
-                    "width": width,
-                    "height": height,
-                    "cameraId": camera_id
-                }),
-            );
+            handle
+                .emit(
+                    "video_local_state",
+                    serde_json::json!({
+                        "active": active,
+                        "codec": codec,
+                        "width": width,
+                        "height": height,
+                        "cameraId": camera_id
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::VideoState {
@@ -626,30 +628,30 @@ pub async fn handle_core_event(
             height,
             reason,
         } => {
-            emitter(
-                handle,
-                api_handle,
-                "video_state",
-                serde_json::json!({
-                    "callId": hex::encode(call_id.0),
-                    "active": active,
-                    "codec": codec,
-                    "width": width,
-                    "height": height,
-                    "reason": reason
-                }),
-            );
+            handle
+                .emit(
+                    "video_state",
+                    serde_json::json!({
+                        "callId": hex::encode(call_id.0),
+                        "active": active,
+                        "codec": codec,
+                        "width": width,
+                        "height": height,
+                        "reason": reason
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::VideoKeyframeRequested { call_id } => {
-            emitter(
-                handle,
-                api_handle,
-                "video_keyframe_requested",
-                serde_json::json!({
-                    "callId": hex::encode(call_id.0)
-                }),
-            );
+            handle
+                .emit(
+                    "video_keyframe_requested",
+                    serde_json::json!({
+                        "callId": hex::encode(call_id.0)
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::CallPeerVoiceState {
@@ -657,25 +659,20 @@ pub async fn handle_core_event(
             muted,
             deafened,
         } => {
-            emitter(
-                handle,
-                api_handle,
-                "call_peer_voice_state",
-                serde_json::json!({
-                    "callId": hex::encode(call_id.0),
-                    "muted": muted,
-                    "deafened": deafened
-                }),
-            );
+            handle
+                .emit(
+                    "call_peer_voice_state",
+                    serde_json::json!({
+                        "callId": hex::encode(call_id.0),
+                        "muted": muted,
+                        "deafened": deafened
+                    }),
+                )
+                .ok();
         }
 
         AppEvent::VideoCongestion => {
-            emitter(
-                handle,
-                api_handle,
-                "video_congestion",
-                serde_json::json!({}),
-            );
+            handle.emit("video_congestion", serde_json::json!({})).ok();
         }
     }
 }
