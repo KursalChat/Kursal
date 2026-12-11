@@ -21,8 +21,8 @@ function pathFromFileUri(uri: string): string {
 }
 
 function sanitizeFilename(name: string): string {
-  const trimmed = name.trim();
-  const safe = trimmed.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const cleaned = name.replace(/[/\\:*?"<>|\p{Cc}]/gu, '_');
+  const safe = cleaned.trim().replace(/^\.+|\.+$/g, '');
   return safe.length > 0 ? safe : 'file';
 }
 

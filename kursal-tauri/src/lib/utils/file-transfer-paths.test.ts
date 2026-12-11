@@ -43,11 +43,15 @@ describe('filenameFromPath', () => {
   });
 
   it('decodes and sanitizes a file:// URI', () => {
-    expect(filenameFromPath('file:///home/user/my%20file.txt')).toBe('my_file.txt');
+    expect(filenameFromPath('file:///home/user/my%20file.txt')).toBe('my file.txt');
   });
 
   it('replaces unsafe characters with underscores', () => {
-    expect(filenameFromPath('/tmp/a b*c?.txt')).toBe('a_b_c_.txt');
+    expect(filenameFromPath('/tmp/a b*c?.txt')).toBe('a b_c_.txt');
+  });
+
+  it('keeps brackets and unicode', () => {
+    expect(filenameFromPath('/tmp/[2024] résumé (1).pdf')).toBe('[2024] résumé (1).pdf');
   });
 });
 
