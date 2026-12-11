@@ -136,7 +136,7 @@ pub(crate) async fn api_ltc_import(
     tag = "LTC",
     request_body = LtcLimits,
     responses(
-        (status = 200, description = "LTC limits set", body = ContactResponse),
+        (status = 200, description = "LTC limits set", body = LtcStatusDto),
         (status = 500, description = "Internal server error", body = APIError)
     )
 )]
@@ -156,7 +156,7 @@ pub(crate) async fn api_ltc_limits(
     tag = "LTC",
     request_body = LtcFollowRotations,
     responses(
-        (status = 200, description = "Changed LTC following rotations setting", body = ContactResponse),
+        (status = 200, description = "Changed LTC following rotations setting", body = LtcStatusDto),
         (status = 500, description = "Internal server error", body = APIError)
     )
 )]
@@ -175,7 +175,7 @@ pub(crate) async fn api_ltc_follow_rotations(
     path = "/ltc/republish",
     tag = "LTC",
     responses(
-        (status = 200, description = "Republished LTC", body = ContactResponse),
+        (status = 200, description = "Republished LTC", body = LtcStatusDto),
         (status = 500, description = "Internal server error", body = APIError)
     )
 )]

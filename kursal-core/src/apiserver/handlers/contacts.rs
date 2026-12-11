@@ -67,12 +67,10 @@ pub(crate) async fn api_contact_avatar(
     State(state): State<APIAppState>,
     Path(contact_id): Path<String>,
 ) -> Result<Response> {
-    let avatar = cmd_wrapper::get_contact_avatar(state, contact_id).await?;
-
-    match avatar {
-        Some(bytes) => Ok(([(header::CONTENT_TYPE, "image/webp")], bytes).into_response()),
-        None => Ok(StatusCode::NOT_FOUND.into_response()),
-    }
+    cmd_wrapper::get_contact_avatar(state, contact_id)
+        .await?
+        .map(|bytes| ([(header::CONTENT_TYPE, "image/webp")], bytes).into_response())
+        .ok_or_else(|| APIError::new(StatusCode::NOT_FOUND, "No avatar"))
 }
 
 #[utoipa::path(

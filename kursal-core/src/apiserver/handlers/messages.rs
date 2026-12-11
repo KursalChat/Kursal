@@ -210,6 +210,107 @@ pub(crate) async fn api_messages_get(
 
 #[utoipa::path(
     post,
+    path = "/messages/{contact_id}/read",
+    tag = "Messages",
+    description = "Marks the conversation as read and sends read receipts, unless they are disabled in settings.",
+    params(
+        ("contact_id" = String, Path, description = "Contact ID"),
+    ),
+    responses(
+        (status = 200, description = "Marked as read"),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_messages_read(
+    State(state): State<APIAppState>,
+    Path(contact_id): Path<String>,
+) -> Result<()> {
+    let receipts = cmd_wrapper::mark_contact_read(state.clone(), contact_id.clone()).await?;
+
+    if !receipts.is_empty() {
+        cmd_wrapper::send_read_receipts(state, contact_id, receipts).await?;
+    }
+
+    Ok(())
+}
+
+#[utoipa::path(
+    get,
+    path = "/messages/{contact_id}/pinned",
+    tag = "Messages",
+    params(
+        ("contact_id" = String, Path, description = "Contact ID"),
+    ),
+    responses(
+        (status = 200, description = "Pinned messages, oldest first", body = Vec<MessageResponse>),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_messages_pinned(
+    State(state): State<APIAppState>,
+    Path(contact_id): Path<String>,
+) -> Result<Json<Vec<MessageResponse>>> {
+    cmd_wrapper::get_pinned_messages(state, contact_id)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct APIMessagesSearch {
+    q: String,
+    limit: usize,
+}
+
+#[utoipa::path(
+    get,
+    path = "/messages/{contact_id}/search",
+    tag = "Messages",
+    params(
+        ("contact_id" = String, Path, description = "Contact ID"),
+        ("q" = String, Query, description = "Text to search for"),
+        ("limit" = usize, Query, description = "Max results"),
+    ),
+    responses(
+        (status = 200, description = "Matching messages", body = Vec<MessageResponse>),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_messages_search(
+    State(state): State<APIAppState>,
+    Path(contact_id): Path<String>,
+    Query(APIMessagesSearch { q, limit }): Query<APIMessagesSearch>,
+) -> Result<Json<Vec<MessageResponse>>> {
+    cmd_wrapper::search_messages(state, contact_id, q, limit)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+#[utoipa::path(
+    post,
+    path = "/messages/{contact_id}/{message_id}/retry",
+    tag = "Messages",
+    params(
+        ("contact_id" = String, Path, description = "Contact ID"),
+        ("message_id" = String, Path, description = "Message ID"),
+    ),
+    responses(
+        (status = 200, description = "Retried message"),
+        (status = 500, description = "Internal server error", body = APIError)
+    )
+)]
+pub(crate) async fn api_message_retry(
+    State(state): State<APIAppState>,
+    Path((contact_id, message_id)): Path<(String, String)>,
+) -> Result<()> {
+    cmd_wrapper::retry_message(state, contact_id, message_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[utoipa::path(
+    post,
     path = "/messages/{contact_id}/{message_id}/reactions/{emoji}",
     tag = "Messages",
     params(

@@ -3,7 +3,10 @@ use crate::{
     KursalError,
     api::{CoreCommand, cmd_wrapper::StateWrapper},
     apiserver::iprecord::IpRecord,
-    dto::{ContactResponse, MessageResponse, NearbyPeerResponse, OtpResponse},
+    dto::{
+        ContactResponse, LtcFollowRotations, LtcLimits, LtcStatusDto, MessageResponse,
+        NearbyPeerResponse, NetworkStatusDto, OtpResponse,
+    },
     network::NetworkManager,
     storage::{Database, SharedDatabase},
 };
@@ -155,23 +158,25 @@ impl Modify for AuthResponses {
     tags(
         (name = "Self",       description = "Current user identity & profile"),
         (name = "OTP",        description = "One-time password operations"),
-        (name = "LTC",        description = "Long-term credential import/export"),
+        (name = "LTC",        description = "Long-term code management"),
         (name = "Nearby",     description = "Nearby peer discovery & connection"),
         (name = "Contacts",   description = "Contact management & blocking"),
         (name = "Messages",   description = "Manage messages"),
+        (name = "Network",    description = "Network status"),
         (name = "Events",     description = "Real-time core event stream"),
     ),
     paths(
         ws_handler,
         api_self_get_user_id, api_self_get_profile, api_self_post_profile, api_self_get_peer_id, api_self_rotate_peer_id,
         api_otp_generate, api_otp_fetch,
-        api_ltc_export, api_ltc_import,
+        api_ltc_status, api_ltc_create, api_ltc_revoke, api_ltc_export, api_ltc_import, api_ltc_limits, api_ltc_follow_rotations, api_ltc_republish_pointer,
         api_nearby_start, api_nearby_stop, api_nearby_get, api_nearby_connect, api_nearby_accept, api_nearby_decline,
         api_contacts, api_contact_security_code, api_contact_security_code_confirm, api_contact_share_profile, api_contact_get, api_contact_avatar, api_contact_remove, api_contact_blocked_list, api_contact_block, api_contact_unblock,
-        api_typing, api_messages_send, api_messages_get, api_message_delete_local, api_message_delete, api_message_pin, api_message_unpin, api_message_edit, api_message_reaction_add, api_message_reaction_remove, api_files_send, api_files_accept,
+        api_typing, api_messages_send, api_messages_get, api_messages_read, api_messages_pinned, api_messages_search, api_message_retry, api_message_delete_local, api_message_delete, api_message_pin, api_message_unpin, api_message_edit, api_message_reaction_add, api_message_reaction_remove, api_files_send, api_files_accept, api_files_cancel,
+        api_network_status,
     ),
     components(schemas(
-        APIError, APIEvent, APINearbyConnectMethod, APIMessageSend, APIMessageEdit, APISelfProfile, OtpResponse, ContactResponse, NearbyPeerResponse, MessageResponse, APIFile, APIFileDetails,
+        APIError, APIEvent, APINearbyConnectMethod, APIMessageSend, APIMessageEdit, APISelfProfile, OtpResponse, LtcStatusDto, LtcLimits, LtcFollowRotations, ContactResponse, NearbyPeerResponse, MessageResponse, NetworkStatusDto, APIFile, APIFileDetails,
     )),
 )]
 pub struct ApiDoc;
@@ -270,6 +275,13 @@ pub async fn run_server(
         .route("/typing/{contact_id}", post(api_typing))
         .route("/messages/{contact_id}", post(api_messages_send))
         .route("/messages/{contact_id}", get(api_messages_get))
+        .route("/messages/{contact_id}/read", post(api_messages_read))
+        .route("/messages/{contact_id}/pinned", get(api_messages_pinned))
+        .route("/messages/{contact_id}/search", get(api_messages_search))
+        .route(
+            "/messages/{contact_id}/{message_id}/retry",
+            post(api_message_retry),
+        )
         .route(
             "/messages/{contact_id}/{message_id}/local",
             delete(api_message_delete_local),
@@ -300,6 +312,9 @@ pub async fn run_server(
         )
         .route("/files/{contact_id}", post(api_files_send))
         .route("/files/{contact_id}/{offer_id}", post(api_files_accept))
+        .route("/files/{contact_id}/{offer_id}", delete(api_files_cancel))
+        //
+        .route("/network", get(api_network_status))
         //
         .layer(middleware::from_fn_with_state(
             state.clone(),
