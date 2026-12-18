@@ -1,3 +1,6 @@
+import { invoke } from '@tauri-apps/api/core';
+import { OS } from '#lib/api/window.js';
+
 export type PermissionGroup = 'bluetooth' | 'microphone' | 'camera';
 
 declare global {
@@ -24,7 +27,12 @@ function install(): void {
 
 export function ensurePermission(group: PermissionGroup): Promise<boolean> {
   const b = bridge();
-  if (!b) return Promise.resolve(true);
+  if (!b) {
+    if (OS === 'ios' && group !== 'bluetooth') {
+      return invoke<boolean>('request_media_permission', { kind: group }).catch(() => false);
+    }
+    return Promise.resolve(true);
+  }
   install();
   return new Promise((resolve) => {
     let token: string;

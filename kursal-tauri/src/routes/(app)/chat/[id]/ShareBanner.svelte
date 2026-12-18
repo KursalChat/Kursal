@@ -25,8 +25,10 @@
     <button
       class="banner-btn icon"
       onclick={onDismiss}
-      aria-label={t('chat.conversation.dismissBannerAriaLabel')}><X size={14} /></button
+      aria-label={t('chat.conversation.dismissBannerAriaLabel')}
     >
+      <X size={14} />
+    </button>
   </div>
 </div>
 

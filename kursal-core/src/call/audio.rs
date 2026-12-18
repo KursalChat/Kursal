@@ -1,13 +1,25 @@
+#[cfg(target_os = "android")]
+use crate::call::android_audio::build_streams;
 use crate::{KursalError, Result};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_os = "android"))]
+use cpal::traits::StreamTrait;
+use cpal::traits::{DeviceTrait, HostTrait};
+#[cfg(not(target_os = "android"))]
 use cpal::{BufferSize, StreamConfig};
-use ringbuf::traits::{Consumer, Producer, Split};
+use ringbuf::traits::Split;
+#[cfg(not(target_os = "android"))]
+use ringbuf::traits::{Consumer, Producer};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
-type SharedProd = Arc<Mutex<HeapProd<i16>>>;
-type SharedCons = Arc<Mutex<HeapCons<i16>>>;
+pub(crate) type SharedProd = Arc<Mutex<HeapProd<i16>>>;
+pub(crate) type SharedCons = Arc<Mutex<HeapCons<i16>>>;
+pub type AudioIo = (AudioHandle, HeapProd<i16>, HeapCons<i16>);
+
+const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default, Clone)]
 struct DeviceSel {
@@ -18,6 +30,7 @@ struct DeviceSel {
 static SELECTED: OnceLock<Mutex<DeviceSel>> = OnceLock::new();
 static DEVICE_GEN: AtomicU64 = AtomicU64::new(0);
 static AUDIO_THREAD: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
+static SPEAKER: AtomicBool = AtomicBool::new(false);
 
 fn wake_audio_thread() {
     if let Ok(t) = AUDIO_THREAD.lock()
@@ -25,6 +38,58 @@ fn wake_audio_thread() {
     {
         t.unpark();
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn restart_streams() {
+    DEVICE_GEN.fetch_add(1, Ordering::Relaxed);
+    wake_audio_thread();
+}
+
+pub fn set_speaker(on: bool) {
+    SPEAKER.store(on, Ordering::Relaxed);
+    #[cfg(target_os = "android")]
+    crate::call::android_audio::set_speaker(on);
+    #[cfg(target_os = "ios")]
+    crate::call::ios_audio::set_speaker(on);
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn prefer_speaker() -> bool {
+    #[cfg(target_os = "android")]
+    let headset = crate::call::android_audio::headset_connected();
+    #[cfg(target_os = "ios")]
+    let headset = crate::call::ios_audio::headset_connected();
+    if !headset {
+        set_speaker(true);
+    }
+    !headset
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn prefer_speaker() -> bool {
+    false
+}
+
+pub fn reset_speaker() {
+    SPEAKER.store(false, Ordering::Relaxed);
+    #[cfg(target_os = "ios")]
+    crate::call::ios_audio::set_proximity_monitoring(false);
+}
+
+fn begin_voice_session() {
+    #[cfg(target_os = "android")]
+    crate::call::android_audio::activate_voice_session(SPEAKER.load(Ordering::Relaxed));
+    #[cfg(target_os = "ios")]
+    crate::call::ios_audio::activate_voice_session(SPEAKER.load(Ordering::Relaxed));
+}
+
+fn end_voice_session() {
+    SPEAKER.store(false, Ordering::Relaxed);
+    #[cfg(target_os = "android")]
+    crate::call::android_audio::deactivate_session();
+    #[cfg(target_os = "ios")]
+    crate::call::ios_audio::deactivate_session();
 }
 
 fn selected() -> &'static Mutex<DeviceSel> {
@@ -133,21 +198,19 @@ impl Drop for AudioHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         wake_audio_thread();
-        #[cfg(target_os = "ios")]
-        crate::call::ios_audio::deactivate_session();
+        end_voice_session();
     }
 }
 
-pub fn start(sample_rate: u32) -> Result<(AudioHandle, HeapProd<i16>, HeapCons<i16>)> {
-    #[cfg(target_os = "ios")]
-    crate::call::ios_audio::activate_voice_session();
+pub fn start(sample_rate: u32, muted: bool, deafened: bool) -> Result<AudioIo> {
+    begin_voice_session();
 
     let capacity = sample_rate as usize;
     let (cap_prod, cap_cons) = HeapRb::<i16>::new(capacity).split();
     let (play_prod, play_cons) = HeapRb::<i16>::new(capacity).split();
     let stop = Arc::new(AtomicBool::new(false));
-    let muted = Arc::new(AtomicBool::new(false));
-    let deafened = Arc::new(AtomicBool::new(false));
+    let muted = Arc::new(AtomicBool::new(muted));
+    let deafened = Arc::new(AtomicBool::new(deafened));
     let cap_prod: SharedProd = Arc::new(Mutex::new(cap_prod));
     let play_cons: SharedCons = Arc::new(Mutex::new(play_cons));
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
@@ -171,7 +234,7 @@ pub fn start(sample_rate: u32) -> Result<(AudioHandle, HeapProd<i16>, HeapCons<i
         });
     }
 
-    match ready_rx.recv() {
+    match ready_rx.recv_timeout(READY_TIMEOUT) {
         Ok(Ok(())) => Ok((
             AudioHandle {
                 stop,
@@ -181,8 +244,19 @@ pub fn start(sample_rate: u32) -> Result<(AudioHandle, HeapProd<i16>, HeapCons<i
             play_prod,
             cap_cons,
         )),
-        Ok(Err(e)) => Err(e),
-        Err(e) => Err(KursalError::Network(format!("audio thread failed: {e}"))),
+        Ok(Err(e)) => {
+            end_voice_session();
+            Err(e)
+        }
+        Err(RecvTimeoutError::Timeout) => {
+            stop.store(true, Ordering::Relaxed);
+            end_voice_session();
+            Err(KursalError::Network("audio device did not start".into()))
+        }
+        Err(e) => {
+            end_voice_session();
+            Err(KursalError::Network(format!("audio thread failed: {e}")))
+        }
     }
 }
 
@@ -205,7 +279,7 @@ fn audio_loop(
         }
         let generation = DEVICE_GEN.load(Ordering::Relaxed);
         match build_streams(sample_rate, &cap_prod, &play_cons, &muted, &deafened) {
-            Ok((_input, _output)) => {
+            Ok(_streams) => {
                 if !announced {
                     let _ = ready_tx.send(Ok(()));
                     announced = true;
@@ -232,12 +306,14 @@ fn audio_loop(
     }
 }
 
+#[cfg(not(target_os = "android"))]
 struct PushResampler {
     step: f64,
     pos: f64,
     prev: f32,
 }
 
+#[cfg(not(target_os = "android"))]
 impl PushResampler {
     fn new(src_rate: u32, dst_rate: u32) -> Self {
         Self {
@@ -259,6 +335,7 @@ impl PushResampler {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 struct PullResampler {
     step: f64,
     pos: f64,
@@ -266,6 +343,7 @@ struct PullResampler {
     b: f32,
 }
 
+#[cfg(not(target_os = "android"))]
 impl PullResampler {
     fn new(src_rate: u32, dst_rate: u32) -> Self {
         Self {
@@ -289,6 +367,7 @@ impl PullResampler {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn build_input(
     device: &cpal::Device,
     channels: u16,
@@ -328,6 +407,7 @@ fn build_input(
         .map_err(|e| KursalError::Network(format!("build input stream: {e}")))
 }
 
+#[cfg(not(target_os = "android"))]
 fn build_streams(
     codec_rate: u32,
     cap_prod: &SharedProd,

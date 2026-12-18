@@ -540,9 +540,9 @@
     {/if}
   {/if}
   {#snippet footer()}
-    <Button onclick={saveApi} loading={apiSaving} disabled={!apiDirty}
-      >{t('settings.advanced.saveButton')}</Button
-    >
+    <Button onclick={saveApi} loading={apiSaving} disabled={!apiDirty}>
+      {t('settings.advanced.saveButton')}
+    </Button>
   {/snippet}
 </SettingCard>
 

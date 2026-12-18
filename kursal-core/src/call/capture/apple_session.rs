@@ -10,7 +10,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDeviceInput, AVCaptureOutput, AVCaptureSession,
-    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate, AVMediaTypeVideo,
+    AVCaptureVideoDataOutput, AVCaptureVideoDataOutputSampleBufferDelegate,
 };
 use objc2_av_foundation::{AVCaptureSessionPreset640x480, AVCaptureSessionPreset1280x720};
 use objc2_core_media::{CMSampleBuffer, CMVideoFormatDescriptionGetDimensions};
@@ -141,6 +141,8 @@ struct SessionHandle {
     _delegate: Retained<Delegate>,
     _queue: DispatchRetained<DispatchQueue>,
     shared: std::sync::Arc<Shared>,
+    #[cfg(target_os = "ios")]
+    _rotation: Option<super::apple_rotation::Rotation>,
 }
 
 unsafe impl Send for SessionHandle {}
@@ -171,7 +173,7 @@ pub fn start(config: &CaptureConfig, sink: FrameSink) -> Result<VideoFormat> {
         let session = AVCaptureSession::new();
         session.beginConfiguration();
 
-        let (preset, mut width, mut height) = preset_for(budget_h);
+        let (preset, width, height) = preset_for(budget_h);
         if session.canSetSessionPreset(preset) {
             session.setSessionPreset(preset);
         }
@@ -213,9 +215,14 @@ pub fn start(config: &CaptureConfig, sink: FrameSink) -> Result<VideoFormat> {
         let proto = ProtocolObject::from_ref(&*delegate);
         output.setSampleBufferDelegate_queue(Some(proto), Some(&queue));
 
-        if apply_rotation(&output) {
-            std::mem::swap(&mut width, &mut height);
-        }
+        #[cfg(target_os = "ios")]
+        let rotation = super::apple_rotation::Rotation::start(&device, &output);
+        #[cfg(target_os = "ios")]
+        let (width, height) = if rotation.as_ref().is_some_and(|r| r.quarter_turn) {
+            (height, width)
+        } else {
+            (width, height)
+        };
 
         session.startRunning();
 
@@ -225,6 +232,8 @@ pub fn start(config: &CaptureConfig, sink: FrameSink) -> Result<VideoFormat> {
             _delegate: delegate,
             _queue: queue,
             shared,
+            #[cfg(target_os = "ios")]
+            _rotation: rotation,
         });
 
         Ok(VideoFormat {
@@ -272,32 +281,5 @@ pub fn request_keyframe() {
     match shared.encoder.lock_recover().as_ref() {
         Some(encoder) => encoder.request_keyframe(),
         None => shared.pending_key.store(true, Ordering::Relaxed),
-    }
-}
-
-pub fn refresh_rotation() {
-    let output = handle_slot()
-        .lock_recover()
-        .as_ref()
-        .map(|h| h.output.clone());
-    if let Some(output) = output {
-        unsafe { apply_rotation(&output) };
-    }
-}
-
-unsafe fn apply_rotation(output: &AVCaptureVideoDataOutput) -> bool {
-    unsafe {
-        let Some(media_type) = AVMediaTypeVideo else {
-            return false;
-        };
-        let Some(connection) = output.connectionWithMediaType(media_type) else {
-            return false;
-        };
-        let angle = super::orientation::capture_angle();
-        if !connection.isVideoRotationAngleSupported(angle) {
-            return false;
-        }
-        connection.setVideoRotationAngle(angle);
-        angle == 90.0 || angle == 270.0
     }
 }

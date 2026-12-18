@@ -62,18 +62,22 @@
       class="nav-btn"
       onclick={onPrev}
       disabled={count === 0}
-      aria-label={t('chat.search.prevAriaLabel')}><ChevronUp size={15} /></button
+      aria-label={t('chat.search.prevAriaLabel')}
     >
+      <ChevronUp size={15} />
+    </button>
     <button
       class="nav-btn"
       onclick={onNext}
       disabled={count === 0}
-      aria-label={t('chat.search.nextAriaLabel')}><ChevronDown size={15} /></button
+      aria-label={t('chat.search.nextAriaLabel')}
     >
+      <ChevronDown size={15} />
+    </button>
   </div>
-  <button class="nav-btn close-btn" onclick={onClose} aria-label={t('chat.search.closeAriaLabel')}
-    ><X size={15} /></button
-  >
+  <button class="nav-btn close-btn" onclick={onClose} aria-label={t('chat.search.closeAriaLabel')}>
+    <X size={15} />
+  </button>
 </div>
 
 <style>

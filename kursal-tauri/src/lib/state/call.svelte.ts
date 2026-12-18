@@ -10,6 +10,8 @@ import {
   hangup as apiHangup,
   setMute as apiSetMute,
   setDeafen as apiSetDeafen,
+  setSpeaker as apiSetSpeaker,
+  preferSpeaker as apiPreferSpeaker,
   startCall as apiStartCall,
   listAudioDevices as apiListDevices,
   setAudioDevice as apiSetDevice,
@@ -28,13 +30,15 @@ import { ensurePermission } from '#lib/api/permissions.js';
 import { VideoReceiver, videoSupported } from '#lib/call/video.js';
 import { playSound, stopSound } from '#lib/audio/sounds.js';
 import { clearCallNotification, notifyCall } from '#lib/state/systemNotify.svelte.js';
-import { requestAttention } from '#lib/api/window.js';
+import { isMobile, requestAttention } from '#lib/api/window.js';
 import { contactsState } from '#lib/state/contacts.svelte.js';
 import type {
   AudioDevices,
   CallEndedPayload,
   CallIncomingPayload,
   CallLevelPayload,
+  CallLocalMutePayload,
+  CallNativeUiFailedPayload,
   CallPeerVoiceStatePayload,
   CallStatePayload,
   CallStatus,
@@ -45,6 +49,7 @@ import type {
 } from '#lib/types.js';
 
 const PEER_DROP_GRACE_MS = 5000;
+const SPEAKING_LEVEL = 0.15;
 
 function createCallState() {
   let status = $state<CallStatus>('idle');
@@ -52,6 +57,7 @@ function createCallState() {
   let contactId = $state<string | null>(null);
   let muted = $state(false);
   let deafened = $state(false);
+  let speaker = $state(false);
   let peerMuted = $state(false);
   let peerDeafened = $state(false);
   let expanded = $state(false);
@@ -64,6 +70,7 @@ function createCallState() {
   let initialized = false;
   let wasCaller = false;
   let deafenAutoMuted = false;
+  let speakerChosen = false;
   let dropTimer: ReturnType<typeof setTimeout> | null = null;
 
   let localVideo = $state(false);
@@ -148,8 +155,8 @@ function createCallState() {
     }
   }
 
-  async function ensureTxChannel() {
-    if (txChannelOpen || !localReceiver) return;
+  async function ensureTxChannel(force = false) {
+    if ((txChannelOpen && !force) || !localReceiver) return;
     txChannelOpen = true;
     try {
       await openVideoTxChannel((bytes) => localReceiver.push(bytes));
@@ -187,7 +194,7 @@ function createCallState() {
       return;
     }
     try {
-      await ensureTxChannel();
+      await ensureTxChannel(true);
       // Before start, so the very first frames carry the right angle.
       pushDeviceAngle();
       await apiStartVideo();
@@ -229,6 +236,7 @@ function createCallState() {
     try {
       localReceiver.configure(p.codec, p.width, p.height);
       localVideo = true;
+      speakerForVideo();
       if (p.cameraId) selectedCameraId = p.cameraId;
       cameraFacing = cameras.find((c) => c.id === selectedCameraId)?.facing ?? null;
     } catch {
@@ -249,6 +257,7 @@ function createCallState() {
         return;
       }
       remoteVideo = true;
+      speakerForVideo();
       return;
     }
     if (p.reason === 'send_rejected') {
@@ -279,6 +288,8 @@ function createCallState() {
     contactId = null;
     muted = false;
     deafened = false;
+    speaker = false;
+    speakerChosen = false;
     peerMuted = false;
     peerDeafened = false;
     expanded = false;
@@ -297,6 +308,12 @@ function createCallState() {
     clearDropTimer();
   }
 
+  function ringInApp(caller: string) {
+    playSound('ringtone', { loop: true });
+    void notifyCall(contactsState.getById(caller)?.displayName ?? t('notifications.unknownSender'));
+    void requestAttention(true);
+  }
+
   function applyIncoming(p: CallIncomingPayload) {
     if (status !== 'idle') return;
     callId = p.callId;
@@ -304,11 +321,7 @@ function createCallState() {
     status = 'ringing_in';
     expanded = true;
     wasCaller = false;
-    playSound('ringtone', { loop: true });
-    void notifyCall(
-      contactsState.getById(p.contactId)?.displayName ?? t('notifications.unknownSender')
-    );
-    void requestAttention(true);
+    if (!p.nativeUi) ringInApp(p.contactId);
     sampleRate = p.sampleRate;
     qualityOverridden = false;
     void apiGetSampleRate()
@@ -318,9 +331,13 @@ function createCallState() {
       .catch(() => {});
   }
 
+  function applyNativeUiFailed(p: CallNativeUiFailedPayload) {
+    if (status === 'ringing_in' && p.callId === callId && contactId) ringInApp(contactId);
+  }
+
   function applyState(p: CallStatePayload) {
     if (callId && p.callId !== callId) return;
-    if (p.state !== 'ringing_in') endRinging();
+    if (p.state !== 'ringing_in' && p.state !== 'ringing_out') endRinging();
     status = p.state;
     if (p.state === 'connected' && startedAt === null) {
       startedAt = Date.now();
@@ -375,8 +392,14 @@ function createCallState() {
     if (!browser || initialized) return;
     initialized = true;
     await listen<CallIncomingPayload>('call_incoming', (e) => applyIncoming(e.payload));
+    await listen<CallNativeUiFailedPayload>('call_native_ui_failed', (e) =>
+      applyNativeUiFailed(e.payload)
+    );
     await listen<CallStatePayload>('call_state', (e) => applyState(e.payload));
     await listen<CallLevelPayload>('call_level', (e) => applyLevel(e.payload));
+    await listen<CallLocalMutePayload>('call_local_mute', (e) => {
+      muted = e.payload.muted;
+    });
     await listen<CallEndedPayload>('call_ended', (e) => applyEnded(e.payload));
     await listen<ConnectionChangedPayload>('connection_changed', (e) =>
       applyConnectionChanged(e.payload)
@@ -496,6 +519,31 @@ function createCallState() {
     }
   }
 
+  async function setSpeaker(next: boolean) {
+    if (speaker === next) return;
+    speaker = next;
+    try {
+      await apiSetSpeaker(next);
+    } catch {
+      speaker = !next;
+    }
+  }
+
+  async function toggleSpeaker() {
+    speakerChosen = true;
+    await setSpeaker(!speaker);
+  }
+
+  function speakerForVideo() {
+    if (!isMobile || speakerChosen || speaker || status !== 'connected') return;
+    const call = callId;
+    void apiPreferSpeaker()
+      .then((on) => {
+        if (on && !speakerChosen && status === 'connected' && callId === call) speaker = true;
+      })
+      .catch(() => {});
+  }
+
   function minimize() {
     expanded = false;
   }
@@ -545,6 +593,9 @@ function createCallState() {
     get deafened() {
       return deafened;
     },
+    get speaker() {
+      return speaker;
+    },
     get peerMuted() {
       return peerMuted;
     },
@@ -562,6 +613,9 @@ function createCallState() {
     },
     get remoteLevel() {
       return remoteLevel;
+    },
+    get peerSpeaking() {
+      return status === 'connected' && remoteLevel > SPEAKING_LEVEL;
     },
     get devices() {
       return devices;
@@ -614,6 +668,7 @@ function createCallState() {
     end,
     toggleMute,
     toggleDeafen,
+    toggleSpeaker,
     minimize,
     maximize,
     refreshDevices,

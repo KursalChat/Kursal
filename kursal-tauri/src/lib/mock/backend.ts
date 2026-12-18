@@ -197,9 +197,18 @@ function callSteps(callId: string, steps: [CallStatus, number][]) {
       }, delayMs)
     );
   }
+  let peerTalking = false;
+  let flipAt = 0;
   call.timers.push(
     setInterval(() => {
-      if (call.connectedAt) void emit('call_level', { mic: Math.random(), remote: Math.random() });
+      if (!call.connectedAt) return;
+      const now = Date.now();
+      if (now >= flipAt) {
+        peerTalking = !peerTalking;
+        flipAt = now + 800 + Math.random() * 2400;
+      }
+      const remote = peerTalking ? 0.4 + Math.random() * 0.55 : 0;
+      void emit('call_level', { mic: Math.random() * 0.6, remote });
     }, 120)
   );
 }
@@ -438,6 +447,8 @@ function command(cmd: string, a: Args): unknown {
       };
     case 'get_call_sample_rate':
       return 48_000;
+    case 'prefer_speaker':
+      return true;
     case 'list_cameras':
       return [{ id: 'mock-cam', label: 'Mock Camera', facing: null }];
     case 'get_video_quality':
@@ -610,6 +621,7 @@ function command(cmd: string, a: Args): unknown {
     case 'video_tx_channel':
     case 'set_mute':
     case 'set_deafen':
+    case 'set_speaker':
       return null;
   }
   warnOnce(cmd);
@@ -713,7 +725,7 @@ export const peer = {
   call(contactId: string) {
     const callId = randomHex(16);
     calls.set(callId, { connectedAt: null, timers: [] });
-    fire('call_incoming', { callId, contactId, sampleRate: 48_000 });
+    fire('call_incoming', { callId, contactId, sampleRate: 48_000, nativeUi: false });
   },
   hangupAll(reason: string) {
     [...calls.keys()].forEach((callId) => endCall(callId, reason));

@@ -1228,6 +1228,17 @@ pub async fn handle_core_command(
         }
 
         #[cfg(feature = "calls")]
+        CoreCommand::SetSpeaker { enabled, reply } => {
+            crate::call::audio::set_speaker(enabled);
+            reply.send(Ok(())).ok();
+        }
+
+        #[cfg(feature = "calls")]
+        CoreCommand::PreferSpeaker { reply } => {
+            reply.send(Ok(crate::call::audio::prefer_speaker())).ok();
+        }
+
+        #[cfg(feature = "calls")]
         CoreCommand::SetMute { muted, reply } => {
             let cmd_tx = network.lock().await.primary.cmd_tx.clone();
             let result = crate::call::manager::set_mute(muted, db, &cmd_tx, &app_event_tx).await;
@@ -1253,6 +1264,30 @@ pub async fn handle_core_command(
             reply
                 .send(Ok(crate::call::manager::list_audio_devices()))
                 .ok();
+        }
+
+        #[cfg(feature = "calls")]
+        CoreCommand::StartAudioTest { reply } => {
+            let result = crate::call::device_test::start_audio_test(db, app_event_tx.clone()).await;
+            reply.send(result).ok();
+        }
+
+        #[cfg(feature = "calls")]
+        CoreCommand::StopAudioTest { reply } => {
+            crate::call::device_test::stop_audio_test().await;
+            reply.send(Ok(())).ok();
+        }
+
+        #[cfg(feature = "calls")]
+        CoreCommand::StartCameraTest { camera_id, reply } => {
+            let result = crate::call::device_test::start_camera_test(db, camera_id).await;
+            reply.send(result).ok();
+        }
+
+        #[cfg(feature = "calls")]
+        CoreCommand::StopCameraTest { reply } => {
+            crate::call::device_test::stop_camera_test().await;
+            reply.send(Ok(())).ok();
         }
     }
 }

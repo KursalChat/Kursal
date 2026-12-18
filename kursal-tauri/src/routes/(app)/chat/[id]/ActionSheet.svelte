@@ -136,9 +136,9 @@
       </button>
       {#if canPin}
         <button class="sheet-row" onclick={onTogglePin}>
-          <Pin size={18} /><span
-            >{msg.pinned ? t('chat.actionSheet.unpin') : t('chat.actionSheet.pin')}</span
-          >
+          <Pin size={18} /><span>
+            {msg.pinned ? t('chat.actionSheet.unpin') : t('chat.actionSheet.pin')}
+          </span>
         </button>
       {/if}
       {#if canMarkUnread}

@@ -270,9 +270,9 @@
                   </span>
                 {/if}
                 {#if row.unread > 0}
-                  <span class="badge"
-                    >{row.unread > 99 || row.unreadCapped ? '99+' : row.unread}</span
-                  >
+                  <span class="badge">
+                    {row.unread > 99 || row.unreadCapped ? '99+' : row.unread}
+                  </span>
                 {/if}
               </span>
             </button>

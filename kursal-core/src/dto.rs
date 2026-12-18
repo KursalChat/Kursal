@@ -314,6 +314,15 @@ pub struct CameraInfo {
 
 #[derive(Serialize, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct CameraPreviewDto {
+    pub codec: String,
+    pub width: u16,
+    pub height: u16,
+    pub camera_id: Option<String>,
+}
+
+#[derive(Serialize, Clone, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct NodesResponse {
     pub defaults: Vec<String>,
     pub custom: Vec<String>,

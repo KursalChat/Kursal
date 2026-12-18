@@ -238,6 +238,15 @@ export interface CallIncomingPayload {
   callId: string;
   contactId: string;
   sampleRate: number;
+  nativeUi: boolean;
+}
+
+export interface CallNativeUiFailedPayload {
+  callId: string;
+}
+
+export interface CallLocalMutePayload {
+  muted: boolean;
 }
 
 export interface CallStatePayload {
@@ -268,6 +277,20 @@ export interface VideoLocalStatePayload {
   width: number;
   height: number;
   cameraId: string | null;
+}
+
+export interface CameraPreview {
+  codec: string;
+  width: number;
+  height: number;
+  cameraId: string | null;
+}
+
+export type AudioTestPhase = 'recording' | 'playing' | 'done';
+
+export interface AudioTestPayload {
+  phase: AudioTestPhase;
+  level: number;
 }
 
 export interface VideoStatePayload {

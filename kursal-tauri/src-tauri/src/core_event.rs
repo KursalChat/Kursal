@@ -545,6 +545,7 @@ pub async fn handle_core_event(
             call_id,
             contact_id,
             sample_rate,
+            native_ui,
         } => {
             handle
                 .emit(
@@ -552,9 +553,25 @@ pub async fn handle_core_event(
                     serde_json::json!({
                         "callId": hex::encode(call_id.0),
                         "contactId": hex::encode(contact_id.0),
-                        "sampleRate": sample_rate
+                        "sampleRate": sample_rate,
+                        "nativeUi": native_ui
                     }),
                 )
+                .ok();
+        }
+
+        AppEvent::CallNativeUiFailed { call_id } => {
+            handle
+                .emit(
+                    "call_native_ui_failed",
+                    serde_json::json!({ "callId": hex::encode(call_id.0) }),
+                )
+                .ok();
+        }
+
+        AppEvent::CallLocalMute { muted } => {
+            handle
+                .emit("call_local_mute", serde_json::json!({ "muted": muted }))
                 .ok();
         }
 
@@ -577,6 +594,18 @@ pub async fn handle_core_event(
                     serde_json::json!({
                         "mic": mic,
                         "remote": remote
+                    }),
+                )
+                .ok();
+        }
+
+        AppEvent::AudioTest { phase, level } => {
+            handle
+                .emit(
+                    "audio_test",
+                    serde_json::json!({
+                        "phase": phase,
+                        "level": level
                     }),
                 )
                 .ok();

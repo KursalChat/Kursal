@@ -206,16 +206,20 @@
         <button
           class="tone-trigger"
           aria-label={t('emojiPicker.skinTone')}
-          onclick={() => (toneOpen = !toneOpen)}>{applyTone(TONE_REF, tone)}</button
+          onclick={() => (toneOpen = !toneOpen)}
         >
+          {applyTone(TONE_REF, tone)}
+        </button>
         {#if toneOpen}
           <div class="tone-swatches">
             {#each TONE_SWATCHES as s (s.tone)}
               <button
                 class="tone-swatch"
                 class:active={tone === s.tone}
-                onclick={() => chooseTone(s.tone)}>{s.unicode}</button
+                onclick={() => chooseTone(s.tone)}
               >
+                {s.unicode}
+              </button>
             {/each}
           </div>
         {/if}
@@ -236,8 +240,10 @@
             class="cat-tab"
             class:active={activeCategory === tab.id}
             onclick={() => scrollToCategory(tab.id)}
-            title={tab.label}>{tab.icon}</button
+            title={tab.label}
           >
+            {tab.icon}
+          </button>
         {/each}
       </div>
     {/if}
@@ -253,8 +259,9 @@
                 class="emoji-btn"
                 title={emoji.label}
                 onclick={(e) => pick(applyTone(emoji, tone), e.shiftKey)}
-                >{applyTone(emoji, tone)}</button
               >
+                {applyTone(emoji, tone)}
+              </button>
             {/each}
           </div>
         {/if}
@@ -279,8 +286,9 @@
                   class="emoji-btn"
                   title={emoji.label}
                   onclick={(e) => pick(applyTone(emoji, tone), e.shiftKey)}
-                  >{applyTone(emoji, tone)}</button
                 >
+                  {applyTone(emoji, tone)}
+                </button>
               {/each}
             </div>
           </div>

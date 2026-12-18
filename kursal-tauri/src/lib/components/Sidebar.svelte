@@ -426,21 +426,23 @@
         >
           {#if callState.muted}<MicOff size={16} />{:else}<Mic size={16} />{/if}
         </button>
-        <button
-          class="ctl-dd"
-          class:open={audioMenu === 'input'}
-          aria-label={t('chat.call.microphone')}
-          title={t('chat.call.microphone')}
-          onclick={() => toggleAudioMenu('input')}
-        >
-          <ChevronDown size={12} />
-        </button>
-        {#if audioMenu === 'input'}
-          {@render deviceMenu(
-            'input',
-            audioDevices?.inputs ?? [],
-            audioDevices?.selectedInput ?? null
-          )}
+        {#if !isMobile}
+          <button
+            class="ctl-dd"
+            class:open={audioMenu === 'input'}
+            aria-label={t('chat.call.microphone')}
+            title={t('chat.call.microphone')}
+            onclick={() => toggleAudioMenu('input')}
+          >
+            <ChevronDown size={12} />
+          </button>
+          {#if audioMenu === 'input'}
+            {@render deviceMenu(
+              'input',
+              audioDevices?.inputs ?? [],
+              audioDevices?.selectedInput ?? null
+            )}
+          {/if}
         {/if}
       </div>
 
@@ -454,21 +456,23 @@
         >
           {#if callState.deafened}<HeadphoneOff size={16} />{:else}<Headphones size={16} />{/if}
         </button>
-        <button
-          class="ctl-dd"
-          class:open={audioMenu === 'output'}
-          aria-label={t('chat.call.output')}
-          title={t('chat.call.output')}
-          onclick={() => toggleAudioMenu('output')}
-        >
-          <ChevronDown size={12} />
-        </button>
-        {#if audioMenu === 'output'}
-          {@render deviceMenu(
-            'output',
-            audioDevices?.outputs ?? [],
-            audioDevices?.selectedOutput ?? null
-          )}
+        {#if !isMobile}
+          <button
+            class="ctl-dd"
+            class:open={audioMenu === 'output'}
+            aria-label={t('chat.call.output')}
+            title={t('chat.call.output')}
+            onclick={() => toggleAudioMenu('output')}
+          >
+            <ChevronDown size={12} />
+          </button>
+          {#if audioMenu === 'output'}
+            {@render deviceMenu(
+              'output',
+              audioDevices?.outputs ?? [],
+              audioDevices?.selectedOutput ?? null
+            )}
+          {/if}
         {/if}
       </div>
     </div>

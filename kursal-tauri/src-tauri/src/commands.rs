@@ -177,6 +177,27 @@ core_cmd!(request_local_keyframe() -> ());
 core_cmd!(stop_video(reason: String) -> ());
 core_cmd!(request_video_keyframe() -> ());
 
+#[cfg(target_os = "ios")]
+#[tauri::command]
+pub async fn request_media_permission(kind: String) -> Result<bool> {
+    use kursal_core::call::ios_permission::{Media, request};
+    let media = match kind.as_str() {
+        "microphone" => Media::Microphone,
+        "camera" => Media::Camera,
+        _ => return Ok(true),
+    };
+    tokio::task::spawn_blocking(move || request(media))
+        .await
+        .map_err(|e| format!("permission request failed: {e}").into())
+}
+
+#[cfg(not(target_os = "ios"))]
+#[tauri::command]
+pub async fn request_media_permission(kind: String) -> Result<bool> {
+    let _ = kind;
+    Ok(true)
+}
+
 #[cfg(target_os = "android")]
 fn video_chunk_response(bytes: Vec<u8>) -> tauri::ipc::InvokeResponseBody {
     use base64::Engine;
@@ -221,8 +242,14 @@ pub fn log_frontend(level: String, message: String) {
 
 core_cmd!(set_mute(muted: bool) -> ());
 core_cmd!(set_deafen(deafened: bool) -> ());
+core_cmd!(set_speaker(enabled: bool) -> ());
+core_cmd!(prefer_speaker() -> bool);
 core_cmd!(set_audio_device(kind: String, name: Option<String>) -> ());
 core_cmd!(list_audio_devices() -> kursal_core::call::audio::AudioDevices);
+core_cmd!(start_audio_test() -> ());
+core_cmd!(stop_audio_test() -> ());
+core_cmd!(start_camera_test(camera_id: Option<String>) -> kursal_core::dto::CameraPreviewDto);
+core_cmd!(stop_camera_test() -> ());
 core_cmd!(send_typing_indicator(contact_id: String) -> ());
 core_cmd!(send_read_receipts(contact_id: String, message_ids: Vec<String>) -> ());
 core_cmd!(delete_local_message(contact_id: String, message_id: String) -> ());

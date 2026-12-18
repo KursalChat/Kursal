@@ -8,6 +8,8 @@ import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
+import android.os.SystemClock;
+import android.util.Log;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -15,6 +17,9 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import io.github.gedgygedgy.rust.future.Future;
 import io.github.gedgygedgy.rust.stream.QueueStream;
@@ -23,13 +28,28 @@ import io.github.gedgygedgy.rust.stream.Stream;
 
 @SuppressWarnings("unused") // Native code uses this class.
 class Peripheral {
+    private static final String TAG = "Peripheral";
     private static final UUID CLIENT_CHARACTERISTIC_CONFIGURATION_DESCRIPTOR = new UUID(0x00002902_0000_1000L, 0x8000_00805f9b34fbL);
+
+    static final int GATT_ERROR = 133;
+    static final int HCI_ERR_CONNECTION_FAILED_ESTABLISHMENT = 0x3e;
+    static final int MAX_CONNECT_RETRIES = 2;
+    static final long CONNECT_RETRY_DELAY_MS = 200;
+    static final long CONNECT_RETRY_MAX_ELAPSED_MS = 10_000;
+
+    private static final ScheduledExecutorService RETRY_EXECUTOR =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "btleplug-connect-retry");
+                t.setDaemon(true);
+                return t;
+            });
 
     private final BluetoothDevice device;
     private final Adapter adapter;
     private BluetoothGatt gatt;
     private final Callback callback;
     private boolean connected = false;
+    private boolean suppressDisconnectNotification = false;
 
     // Cached connection parameters from onConnectionUpdated callback
     private int connectionInterval = -1;  // in 1.25ms units
@@ -55,42 +75,83 @@ class Peripheral {
     public Future<Void> connect() {
         SimpleFuture<Void> future = new SimpleFuture<>();
         synchronized (this) {
-            this.queueCommand(() -> {
-                this.asyncWithFuture(future, () -> {
-                    CommandCallback callback = new CommandCallback() {
-                        @Override
-                        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-                            Peripheral.this.asyncWithFuture(future, () -> {
-                                if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new NotConnectedException();
-                                }
-
-                                if (newState == BluetoothGatt.STATE_CONNECTED) {
-                                    Peripheral.this.wakeCommand(future, null);
-                                }
-                            });
-                        }
-                    };
-
-                    if (this.connected) {
-                        Peripheral.this.wakeCommand(future, null);
-                    } else if (this.gatt == null) {
-                        try {
-                            this.setCommandCallback(callback);
-                            this.gatt = this.device.connectGatt(null, false, this.callback);
-                        } catch (SecurityException ex) {
-                            throw new PermissionDeniedException(ex);
-                        }
-                    } else {
-                        this.setCommandCallback(callback);
-                        if (!this.gatt.connect()) {
-                            throw new RuntimeException("Unable to reconnect to device");
-                        }
-                    }
-                });
-            });
+            this.queueCommand(() -> this.attemptConnect(future, 0));
         }
         return future;
+    }
+
+    static boolean shouldRetryConnect(int status, int attempt, long attemptElapsedMs) {
+        if (attempt >= MAX_CONNECT_RETRIES) {
+            return false;
+        }
+        if (status != GATT_ERROR && status != HCI_ERR_CONNECTION_FAILED_ESTABLISHMENT) {
+            return false;
+        }
+        return attemptElapsedMs < CONNECT_RETRY_MAX_ELAPSED_MS;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void attemptConnect(SimpleFuture<Void> future, int attempt) {
+        this.asyncWithFuture(future, () -> {
+            long attemptStartMs = SystemClock.elapsedRealtime();
+            CommandCallback callback = new CommandCallback(future) {
+                @Override
+                public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+                    Peripheral.this.asyncWithFuture(future, () -> {
+                        if (status != BluetoothGatt.GATT_SUCCESS) {
+                            long attemptElapsedMs = SystemClock.elapsedRealtime() - attemptStartMs;
+                            if (newState == BluetoothGatt.STATE_DISCONNECTED
+                                    && Peripheral.shouldRetryConnect(status, attempt, attemptElapsedMs)) {
+                                if (Peripheral.this.gatt != null) {
+                                    Peripheral.this.gatt.close();
+                                    Peripheral.this.gatt = null;
+                                }
+                                Peripheral.this.commandCallback = null;
+                                Peripheral.this.suppressDisconnectNotification = true;
+                                RETRY_EXECUTOR.schedule(() -> {
+                                    Peripheral.this.dispatchToCommandCallback("connectRetry", () -> {
+                                        synchronized (Peripheral.this) {
+                                            Peripheral.this.attemptConnect(future, attempt + 1);
+                                        }
+                                    });
+                                }, CONNECT_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
+                                return;
+                            }
+
+                            if (Peripheral.this.gatt != null) {
+                                Peripheral.this.gatt.close();
+                                Peripheral.this.gatt = null;
+                            }
+                            Peripheral.this.connected = false;
+                            throw new NotConnectedException();
+                        }
+
+                        if (newState == BluetoothGatt.STATE_CONNECTED) {
+                            Peripheral.this.wakeCommand(future, null);
+                        }
+                    });
+                }
+            };
+
+            if (this.connected) {
+                Peripheral.this.wakeCommand(future, null);
+            } else if (this.gatt == null) {
+                try {
+                    this.setCommandCallback(callback);
+                    this.gatt = this.device.connectGatt(null, false, this.callback);
+                    if (this.gatt == null) {
+                        throw new NotConnectedException();
+                    }
+                } catch (SecurityException ex) {
+                    throw new PermissionDeniedException(ex);
+                }
+            } else {
+                this.setCommandCallback(callback);
+                if (!this.gatt.connect()) {
+                    throw new RuntimeException("Unable to reconnect to device");
+                }
+            }
+        });
     }
 
     @SuppressLint("MissingPermission")
@@ -102,12 +163,12 @@ class Peripheral {
                     if (!this.connected) {
                         Peripheral.this.wakeCommand(future, null);
                     } else {
-                        this.setCommandCallback(new CommandCallback() {
+                        this.setCommandCallback(new CommandCallback(future) {
                             @Override
                             public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
                                 Peripheral.this.asyncWithFuture(future, () -> {
                                     if (status != BluetoothGatt.GATT_SUCCESS) {
-                                        throw new RuntimeException("Unable to disconnect");
+                                        throw new RuntimeException("Unable to disconnect, status: " + status);
                                     }
 
                                     if (newState == BluetoothGatt.STATE_DISCONNECTED) {
@@ -167,12 +228,12 @@ class Peripheral {
                     if (!this.connected) {
                         throw new NotConnectedException();
                     }
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
                             Peripheral.this.asyncWithFuture(future, () -> {
                                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new RuntimeException("MTU negotiation failed");
+                                    throw new RuntimeException("MTU negotiation failed, status: " + status);
                                 }
                                 Peripheral.this.wakeCommand(future, mtu);
                             });
@@ -198,29 +259,19 @@ class Peripheral {
                     }
 
                     BluetoothGattCharacteristic characteristic = this.getCharacteristicByUuid(uuid);
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
                             Peripheral.this.asyncWithFuture(future, () -> {
+                                if (status != BluetoothGatt.GATT_SUCCESS) {
+                                    throw new RuntimeException("Unable to read characteristic, status: " + status);
+                                }
+
                                 if (!characteristic.getUuid().equals(uuid)) {
                                     throw new UnexpectedCharacteristicException();
                                 }
 
                                 Peripheral.this.wakeCommand(future, characteristic.getValue());
-                            });
-                        }
-                        @Override
-                        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-                            Peripheral.this.asyncWithFuture(future, () -> {
-                                if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new RuntimeException("Disconnected while in read operation");
-                                }
-
-                                if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                                    Peripheral.this.gatt.close();
-                                    Peripheral.this.gatt = null;
-                                    Peripheral.this.wakeCommand(future, null);
-                                }
                             });
                         }
                     });
@@ -246,29 +297,19 @@ class Peripheral {
                     BluetoothGattCharacteristic characteristic = this.getCharacteristicByUuid(uuid);
                     characteristic.setValue(data);
                     characteristic.setWriteType(writeType);
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
                             Peripheral.this.asyncWithFuture(future, () -> {
+                                if (status != BluetoothGatt.GATT_SUCCESS) {
+                                    throw new RuntimeException("Unable to write characteristic, status: " + status);
+                                }
+
                                 if (!characteristic.getUuid().equals(uuid)) {
                                     throw new UnexpectedCharacteristicException();
                                 }
 
                                 Peripheral.this.wakeCommand(future, null);
-                            });
-                        }
-                        @Override
-                        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-                            Peripheral.this.asyncWithFuture(future, () -> {
-                                if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new RuntimeException("Disconnected while in write operation");
-                                }
-
-                                if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                                    Peripheral.this.gatt.close();
-                                    Peripheral.this.gatt = null;
-                                    Peripheral.this.wakeCommand(future, null);
-                                }
                             });
                         }
                     });
@@ -291,27 +332,15 @@ class Peripheral {
                         throw new NotConnectedException();
                     }
 
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onServicesDiscovered(BluetoothGatt gatt, int status) {
-                            if (status != BluetoothGatt.GATT_SUCCESS) {
-                                throw new RuntimeException("Unable to discover services");
-                            }
-
-                            Peripheral.this.wakeCommand(future, gatt.getServices());
-                        }
-                        @Override
-                        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
                             Peripheral.this.asyncWithFuture(future, () -> {
                                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new RuntimeException("Disconnected while discovering services");
+                                    throw new RuntimeException("Unable to discover services, status: " + status);
                                 }
 
-                                if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                                    Peripheral.this.gatt.close();
-                                    Peripheral.this.gatt = null;
-                                    Peripheral.this.wakeCommand(future, null);
-                                }
+                                Peripheral.this.wakeCommand(future, gatt.getServices());
                             });
                         }
                     });
@@ -353,12 +382,12 @@ class Peripheral {
                         throw new RuntimeException("Unable to write client characteristic configuration descriptor");
                     }
 
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
                             Peripheral.this.asyncWithFuture(future, () -> {
                                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new RuntimeException("Unable to write descriptor");
+                                    throw new RuntimeException("Unable to write client characteristic configuration descriptor, status: " + status);
                                 }
 
                                 if (!descriptor.getUuid().equals(CLIENT_CHARACTERISTIC_CONFIGURATION_DESCRIPTOR) || !descriptor.getCharacteristic().getUuid().equals(uuid)) {
@@ -366,20 +395,6 @@ class Peripheral {
                                 }
 
                                 Peripheral.this.wakeCommand(future, null);
-                            });
-                        }
-                        @Override
-                        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-                            Peripheral.this.asyncWithFuture(future, () -> {
-                                if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new RuntimeException("Disconnected while setting characteristic notification");
-                                }
-
-                                if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                                    Peripheral.this.gatt.close();
-                                    Peripheral.this.gatt = null;
-                                    Peripheral.this.wakeCommand(future, null);
-                                }
                             });
                         }
                     });
@@ -408,10 +423,14 @@ class Peripheral {
                     }
 
                     BluetoothGattDescriptor descriptor = this.getDescriptorByUuid(characteristic, uuid);
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onDescriptorRead(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
                             Peripheral.this.asyncWithFuture(future, () -> {
+                                if (status != BluetoothGatt.GATT_SUCCESS) {
+                                    throw new RuntimeException("Unable to read descriptor, status: " + status);
+                                }
+
                                 if (!descriptor.getUuid().equals(uuid)) {
                                     throw new UnexpectedCharacteristicException();
                                 }
@@ -441,10 +460,14 @@ class Peripheral {
 
                     BluetoothGattDescriptor descriptor = this.getDescriptorByUuid(characteristic, uuid);
                     descriptor.setValue(data);
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
                             Peripheral.this.asyncWithFuture(future, () -> {
+                                if (status != BluetoothGatt.GATT_SUCCESS) {
+                                    throw new RuntimeException("Unable to write descriptor, status: " + status);
+                                }
+
                                 if (!descriptor.getUuid().equals(uuid)) {
                                     throw new UnexpectedCharacteristicException();
                                 }
@@ -454,7 +477,7 @@ class Peripheral {
                         }
                     });
                     if (!this.gatt.writeDescriptor(descriptor)) {
-                        throw new RuntimeException("Unable to read characteristic");
+                        throw new RuntimeException("Unable to write descriptor");
                     }
                 });
             });
@@ -471,12 +494,12 @@ class Peripheral {
                     if (!this.connected) {
                         throw new NotConnectedException();
                     }
-                    this.setCommandCallback(new CommandCallback() {
+                    this.setCommandCallback(new CommandCallback(future) {
                         @Override
                         public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
                             Peripheral.this.asyncWithFuture(future, () -> {
                                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                                    throw new RuntimeException("RSSI read failed");
+                                    throw new RuntimeException("RSSI read failed, status: " + status);
                                 }
                                 Peripheral.this.wakeCommand(future, rssi);
                             });
@@ -564,10 +587,24 @@ class Peripheral {
         }
     }
 
+    private void dispatchToCommandCallback(String callbackName, Runnable dispatch) {
+        try {
+            dispatch.run();
+        } catch (Throwable ex) {
+            Log.e(TAG, "Unexpected exception dispatching " + callbackName, ex);
+        }
+    }
+
     private class Callback extends BluetoothGattCallback {
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+            boolean suppressDisconnectNotification;
+            boolean nowConnected;
             synchronized (Peripheral.this) {
+                if (gatt != Peripheral.this.gatt) {
+                    Log.w(TAG, "Ignoring onConnectionStateChange for stale gatt");
+                    return;
+                }
                 switch (newState) {
                     case BluetoothGatt.STATE_CONNECTED:
                         Peripheral.this.connected = true;
@@ -576,16 +613,28 @@ class Peripheral {
                         Peripheral.this.connected = false;
                         break;
                 }
+                Peripheral.this.suppressDisconnectNotification = false;
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onConnectionStateChange(gatt, status, newState);
+                    Peripheral.this.dispatchToCommandCallback("onConnectionStateChange",
+                            () -> Peripheral.this.commandCallback.onConnectionStateChange(gatt, status, newState));
                 }
+                if (newState == BluetoothGatt.STATE_DISCONNECTED && Peripheral.this.gatt == gatt) {
+                    gatt.close();
+                    Peripheral.this.gatt = null;
+                }
+                suppressDisconnectNotification = Peripheral.this.suppressDisconnectNotification;
+                nowConnected = Peripheral.this.connected;
             }
             switch (newState) {
                 case BluetoothGatt.STATE_CONNECTED:
-                    Peripheral.this.adapter.onConnectionStateChanged(Peripheral.this.device.getAddress(), true);
+                    if (nowConnected) {
+                        Peripheral.this.adapter.onConnectionStateChanged(Peripheral.this.device.getAddress(), true);
+                    }
                     break;
                 case BluetoothGatt.STATE_DISCONNECTED:
-                    Peripheral.this.adapter.onConnectionStateChanged(Peripheral.this.device.getAddress(), false);
+                    if (!suppressDisconnectNotification) {
+                        Peripheral.this.adapter.onConnectionStateChanged(Peripheral.this.device.getAddress(), false);
+                    }
                     break;
             }
         }
@@ -594,7 +643,8 @@ class Peripheral {
         public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
             synchronized (Peripheral.this) {
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onCharacteristicRead(gatt, characteristic, status);
+                    Peripheral.this.dispatchToCommandCallback("onCharacteristicRead",
+                            () -> Peripheral.this.commandCallback.onCharacteristicRead(gatt, characteristic, status));
                 }
             }
         }
@@ -603,7 +653,8 @@ class Peripheral {
         public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
             synchronized (Peripheral.this) {
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onCharacteristicWrite(gatt, characteristic, status);
+                    Peripheral.this.dispatchToCommandCallback("onCharacteristicWrite",
+                            () -> Peripheral.this.commandCallback.onCharacteristicWrite(gatt, characteristic, status));
                 }
             }
         }
@@ -612,7 +663,8 @@ class Peripheral {
         public void onServicesDiscovered(BluetoothGatt gatt, int status) {
             synchronized (Peripheral.this) {
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onServicesDiscovered(gatt, status);
+                    Peripheral.this.dispatchToCommandCallback("onServicesDiscovered",
+                            () -> Peripheral.this.commandCallback.onServicesDiscovered(gatt, status));
                 }
             }
         }
@@ -635,7 +687,8 @@ class Peripheral {
         public void onDescriptorRead(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
             synchronized (Peripheral.this) {
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onDescriptorRead(gatt, descriptor, status);
+                    Peripheral.this.dispatchToCommandCallback("onDescriptorRead",
+                            () -> Peripheral.this.commandCallback.onDescriptorRead(gatt, descriptor, status));
                 }
             }
         }
@@ -644,7 +697,8 @@ class Peripheral {
         public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
             synchronized (Peripheral.this) {
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onDescriptorWrite(gatt, descriptor, status);
+                    Peripheral.this.dispatchToCommandCallback("onDescriptorWrite",
+                            () -> Peripheral.this.commandCallback.onDescriptorWrite(gatt, descriptor, status));
                 }
             }
         }
@@ -653,7 +707,8 @@ class Peripheral {
         public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
             synchronized (Peripheral.this) {
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onMtuChanged(gatt, mtu, status);
+                    Peripheral.this.dispatchToCommandCallback("onMtuChanged",
+                            () -> Peripheral.this.commandCallback.onMtuChanged(gatt, mtu, status));
                 }
             }
         }
@@ -662,7 +717,8 @@ class Peripheral {
         public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
             synchronized (Peripheral.this) {
                 if (Peripheral.this.commandCallback != null) {
-                    Peripheral.this.commandCallback.onReadRemoteRssi(gatt, rssi, status);
+                    Peripheral.this.dispatchToCommandCallback("onReadRemoteRssi",
+                            () -> Peripheral.this.commandCallback.onReadRemoteRssi(gatt, rssi, status));
                 }
             }
         }
@@ -679,46 +735,60 @@ class Peripheral {
         }
     }
 
-    private static abstract class CommandCallback extends BluetoothGattCallback {
+    private abstract class CommandCallback extends BluetoothGattCallback {
+        private final SimpleFuture<?> future;
+
+        CommandCallback(SimpleFuture<?> future) {
+            this.future = future;
+        }
+
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-            throw new UnexpectedCallbackException();
+            if (newState == BluetoothGatt.STATE_DISCONNECTED) {
+                Peripheral.this.asyncWithFuture(this.future, () -> {
+                    if (Peripheral.this.gatt != null) {
+                        Peripheral.this.gatt.close();
+                        Peripheral.this.gatt = null;
+                    }
+                    throw new NotConnectedException();
+                });
+            }
         }
 
         @Override
         public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
-            throw new UnexpectedCallbackException();
+            Log.w(TAG, "Unexpected onCharacteristicRead callback");
         }
 
         @Override
         public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
-            throw new UnexpectedCallbackException();
+            Log.w(TAG, "Unexpected onCharacteristicWrite callback");
         }
 
         @Override
         public void onDescriptorRead(BluetoothGatt gatt, BluetoothGattDescriptor descriptor,
                                      int status) {
-            throw new UnexpectedCallbackException();
+            Log.w(TAG, "Unexpected onDescriptorRead callback");
         }
 
         @Override
         public void onServicesDiscovered(BluetoothGatt gatt, int status) {
-            throw new UnexpectedCallbackException();
+            Log.w(TAG, "Unexpected onServicesDiscovered callback");
         }
 
         @Override
         public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
-            throw new UnexpectedCallbackException();
+            Log.w(TAG, "Unexpected onDescriptorWrite callback");
         }
 
         @Override
         public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
-            throw new UnexpectedCallbackException();
+            Log.w(TAG, "Unexpected onMtuChanged callback");
         }
 
         @Override
         public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
-            throw new UnexpectedCallbackException();
+            Log.w(TAG, "Unexpected onReadRemoteRssi callback");
         }
     }
 }

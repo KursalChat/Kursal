@@ -108,4 +108,3 @@ rustls-platform-verifier = { workspace = true }
 # Windows
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = { workspace = true }
-windows = { workspace = true, features = ["Win32_Foundation"] }

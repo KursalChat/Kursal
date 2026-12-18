@@ -483,3 +483,29 @@ mod video_wire {
         assert_eq!(valid_video_quality(0), 480);
     }
 }
+
+mod level {
+    use crate::call::level::{LevelMeter, loudness};
+
+    #[test]
+    fn loudness_maps_speech_range_to_unit() {
+        assert!(loudness(0.0) < f32::EPSILON);
+        assert!(loudness(0.001) < f32::EPSILON);
+        assert!((loudness(1.0) - 1.0).abs() < f32::EPSILON);
+        let mid = loudness(10f32.powf(-31.5 / 20.0));
+        assert!((mid - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn meter_rises_at_once_and_fades_to_silence() {
+        let mut meter = LevelMeter::default();
+        let first = meter.update(&[i16::MAX / 4; 960]);
+        assert!(first > 0.9);
+        let faded = meter.decay();
+        assert!(faded < first && faded > 0.8);
+        for _ in 0..100 {
+            meter.decay();
+        }
+        assert!(meter.decay() < f32::EPSILON);
+    }
+}

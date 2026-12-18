@@ -14,6 +14,7 @@
   import SettingCard from './SettingCard.svelte';
   import SettingRow from './SettingRow.svelte';
   import Select from './Select.svelte';
+  import DeviceTestCard from './DeviceTestCard.svelte';
   import { t } from '#lib/i18n/index.js';
 
   const DEFAULT = '__default__';
@@ -150,3 +151,5 @@
     />
   </SettingRow>
 </SettingCard>
+
+<DeviceTestCard />

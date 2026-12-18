@@ -5,34 +5,45 @@
     Headphones,
     HeadphoneOff,
     PhoneOff,
-    Minus,
+    ChevronDown,
+    ChevronUp,
     ShieldCheck,
     ShieldAlert,
     Info,
     Video,
     VideoOff,
     FlipHorizontal2,
-    ChevronUp,
     Check,
+    Volume2,
   } from '@lucide/svelte';
+  import { fly } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { prefersReducedMotion } from 'svelte/motion';
   import { t } from '#lib/i18n/index.js';
+  import { isMobile } from '#lib/api/window.js';
   import Avatar from '#lib/components/Avatar.svelte';
   import { callState } from '#lib/state/call.svelte.js';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { prefsState } from '#lib/state/prefs.svelte.js';
-  import { profileState } from '#lib/state/profile.svelte.js';
   import { qualityKey, khz } from '#lib/utils/callQuality.js';
   import { createCallElapsed } from '#lib/utils/callElapsed.svelte.js';
+  import { dismissable } from '#lib/utils/dismiss.js';
+  import { snapDrag } from '#lib/utils/snapDrag.js';
   import { drawFrame } from '#lib/call/video.js';
-  import type { CameraInfo } from '#lib/types.js';
+  import { cameraName } from '#lib/call/cameraName.js';
 
-  // Android has no localised camera name, so it sends the facing and no label.
-  function cameraName(cam: CameraInfo): string {
-    if (cam.label) return cam.label;
-    if (cam.facing === 'user') return t('chat.call.cameraFront');
-    if (cam.facing === 'environment') return t('chat.call.cameraBack');
-    return t('chat.call.cameraNumbered', { id: cam.id });
-  }
+  type Menu = 'input' | 'output' | 'camera' | 'info';
+
+  const SELF_VIEW_DRAG = {
+    storageKey: 'kursal_call_self_view_pos',
+    fallback: { x: 1, y: 1 },
+    within: 'parent',
+    margin: 12,
+    stopsX: [0, 1],
+    stopsY: [0, 1],
+  } as const;
+
+  const canPickAudio = !isMobile;
 
   const contact = $derived(callState.contactId ? contactsState.getById(callState.contactId) : null);
 
@@ -40,6 +51,7 @@
   const isOutgoing = $derived(phase === 'ringing_out');
   const isConnected = $derived(phase === 'connected');
   const ringing = $derived(phase !== 'connected');
+  const showSpeaker = $derived(isMobile && isConnected);
 
   const open = $derived(
     callState.expanded &&
@@ -55,7 +67,7 @@
     isConnected ? timer.label : isOutgoing ? t('chat.call.ringing') : t('chat.call.connecting')
   );
 
-  const ringLevel = $derived(isConnected ? callState.remoteLevel : 0);
+  const voiceLevel = $derived(callState.peerSpeaking ? callState.remoteLevel : 0);
   const micGlow = $derived(isConnected && !callState.muted ? callState.micLevel : 0);
 
   const QUALITY_LABEL_KEYS = {
@@ -116,54 +128,76 @@
     return () => callState.setLocalFrameSink(null);
   });
 
-  const remoteTileAr = $derived(
-    callState.remoteVideo ? remoteAr : callState.localVideo ? localAr : DEFAULT_AR
-  );
-  const localTileAr = $derived(
-    callState.localVideo ? localAr : callState.remoteVideo ? remoteAr : DEFAULT_AR
-  );
+  let stageW = $state(0);
+  let stageH = $state(0);
 
-  const sideBySide = $derived(remoteTileAr < 1 || localTileAr < 1);
+  const remoteBox = $derived.by(() => {
+    if (!callState.remoteVideo) return null;
+    const w = Math.min(stageW, stageH * remoteAr);
+    return { w, h: w / remoteAr };
+  });
+
+  const selfBox = $derived.by(() => {
+    const long = Math.min(240, Math.max(120, Math.max(stageW, stageH) * 0.28));
+    return localAr >= 1 ? { w: long, h: long / localAr } : { w: long * localAr, h: long };
+  });
+
+  const avatarSize = $derived(stageH > 0 && stageH < 320 ? 96 : 132);
+
   const mirrorSelf = $derived(
     prefsState.mirrorSelfView && callState.cameraFacing !== 'environment'
   );
 
-  let cameraMenuOpen = $state(false);
-  let cameraMenuEl = $state<HTMLDivElement | null>(null);
-  let cameraCaretEl = $state<HTMLButtonElement | null>(null);
+  let overlayEl = $state<HTMLDivElement | null>(null);
+  let menu = $state<Menu | null>(null);
+  let menuAnchor = $state<HTMLElement | null>(null);
 
   $effect(() => {
-    if (!cameraMenuOpen) return;
-    function onPointer(e: PointerEvent) {
-      const target = e.target as Node;
-      if (cameraMenuEl?.contains(target) || cameraCaretEl?.contains(target)) return;
-      cameraMenuOpen = false;
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') cameraMenuOpen = false;
-    }
-    window.addEventListener('pointerdown', onPointer, true);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onPointer, true);
-      window.removeEventListener('keydown', onKey);
-    };
+    overlayEl?.focus({ preventScroll: true });
   });
 
   $effect(() => {
-    if (!isConnected) cameraMenuOpen = false;
+    if (!open || (menu === 'camera' && !isConnected)) menu = null;
   });
 
-  function openCameraMenu() {
-    if (!cameraMenuOpen) void callState.refreshCameras();
-    cameraMenuOpen = !cameraMenuOpen;
+  function toggleMenu(kind: Menu, e: MouseEvent) {
+    if (menu === kind) {
+      menu = null;
+      return;
+    }
+    menuAnchor = e.currentTarget as HTMLElement;
+    menu = kind;
+    if (kind === 'camera') void callState.refreshCameras();
+    else if (kind !== 'info') void callState.refreshDevices();
+  }
+
+  function closeMenu() {
+    menu = null;
+  }
+
+  function closeInfo() {
+    if (menu === 'info') menu = null;
+  }
+
+  function pickDevice(kind: 'input' | 'output', name: string | null) {
+    menu = null;
+    void callState.selectDevice(kind, name);
   }
 
   function pickCamera(id: string) {
-    cameraMenuOpen = false;
+    menu = null;
     void callState.selectCamera(id);
   }
 
+  function onKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || menu || !overlayEl?.contains(document.activeElement)) return;
+    callState.minimize();
+  }
+
+  const muteLabel = $derived(callState.muted ? t('chat.call.unmute') : t('chat.call.mute'));
+  const deafenLabel = $derived(
+    callState.deafened ? t('chat.call.undeafen') : t('chat.call.deafen')
+  );
   const cameraLabel = $derived(
     callState.cameraDenied
       ? t('chat.call.cameraDenied')
@@ -173,26 +207,62 @@
   );
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 {#if open && contact}
-  <div class="call-overlay" role="dialog" aria-modal="true" aria-label={contact.displayName}>
+  <div
+    class="call-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-label={contact.displayName}
+    tabindex="-1"
+    bind:this={overlayEl}
+    transition:fly={{ y: 24, duration: prefersReducedMotion.current ? 0 : 220, easing: cubicOut }}
+  >
     <div class="backdrop" data-tauri-drag-region></div>
 
-    <div class="stage" class:video={videoMode}>
+    <header class="topbar" data-tauri-drag-region="deep">
       <button
-        class="minimize"
+        class="icon-btn collapse"
         onclick={() => callState.minimize()}
         aria-label={t('chat.call.minimize')}
         title={t('chat.call.minimize')}
       >
-        <Minus size={18} />
+        <ChevronDown size={20} />
       </button>
+
+      <div class="top-title">
+        {#if videoMode}
+          <span class="top-name">
+            <span
+              class="shield"
+              class:ok={contact.verified}
+              title={contact.verified ? t('chat.call.verified') : t('chat.call.unverified')}
+            >
+              {#if contact.verified}<ShieldCheck size={13} />{:else}<ShieldAlert size={13} />{/if}
+            </span>
+            <span class="top-name-text">{contact.displayName}</span>
+          </span>
+          <span class="phase" class:live={isConnected}>{phaseLabel}</span>
+        {/if}
+      </div>
 
       {#if quality}
         <div class="info-wrap">
-          <button class="info-btn" aria-label={t('chat.call.qualityInfo')}>
+          <button
+            class="icon-btn"
+            aria-label={t('chat.call.qualityInfo')}
+            aria-expanded={menu === 'info'}
+            onclick={(e) => toggleMenu('info', e)}
+          >
             <Info size={18} />
           </button>
-          <div class="quality-tip" role="tooltip">
+          <div
+            class="quality-tip"
+            class:open={menu === 'info'}
+            role="tooltip"
+            use:dismissable={{ onDismiss: closeInfo, anchors: [menuAnchor] }}
+          >
             <div class="q-row">
               <span class="q-label">{t('chat.call.quality')}</span>
               <span class="q-value">{quality.label} · {quality.khz} kHz</span>
@@ -205,177 +275,255 @@
           </div>
         </div>
       {/if}
+    </header>
 
+    <div class="stage" data-tauri-drag-region bind:clientWidth={stageW} bind:clientHeight={stageH}>
       {#if videoMode}
-        <div class="tiles" class:side-by-side={sideBySide}>
-          <div class="tile" style="--tile-ar:{remoteTileAr}">
-            {#if callState.remoteVideo}
-              <canvas class="tile-media" bind:this={remoteCanvas}></canvas>
-            {:else}
-              <div class="tile-avatar">
-                <Avatar name={contact.displayName} src={contact.avatarPath} size={96} />
-              </div>
-            {/if}
-            <span class="tile-name">{contact.displayName}</span>
-          </div>
-          <div class="tile" style="--tile-ar:{localTileAr}">
-            {#if callState.localVideo}
-              <canvas class="tile-media" class:mirrored={mirrorSelf} bind:this={selfCanvas}
-              ></canvas>
-              {#if callState.cameraFacing !== 'environment'}
-                <button
-                  class="tile-btn"
-                  aria-label={t('chat.call.mirrorSelfView')}
-                  title={t('chat.call.mirrorSelfView')}
-                  aria-pressed={prefsState.mirrorSelfView}
-                  onclick={() => prefsState.toggleMirrorSelfView()}
-                >
-                  <FlipHorizontal2 size={14} />
-                </button>
-              {/if}
-            {:else}
-              <div class="tile-avatar">
-                <Avatar name={profileState.displayName} src={profileState.avatarPath} size={96} />
-              </div>
-            {/if}
-            <span class="tile-name">{profileState.displayName} ({t('chat.call.you')})</span>
-          </div>
+        <div
+          class="remote"
+          class:off={!callState.remoteVideo}
+          style:width={remoteBox ? `${remoteBox.w}px` : null}
+          style:height={remoteBox ? `${remoteBox.h}px` : null}
+        >
+          {#if callState.remoteVideo}
+            <canvas class="media" bind:this={remoteCanvas}></canvas>
+          {:else}
+            <Avatar name={contact.displayName} src={contact.avatarPath} size={112} />
+          {/if}
+          {#if isConnected && (callState.peerDeafened || callState.peerMuted)}
+            <span
+              class="peer-state"
+              title={callState.peerDeafened
+                ? t('chat.call.peerDeafened')
+                : t('chat.call.peerMuted')}
+            >
+              {#if callState.peerDeafened}<HeadphoneOff size={15} />{:else}<MicOff size={15} />{/if}
+            </span>
+          {/if}
         </div>
-      {:else}
-        <div class="avatar-wrap" class:ringing style="--lvl:{ringLevel}">
-          <span class="ring r1"></span>
-          <span class="ring r2"></span>
-          <span class="ring r3"></span>
-          <div class="avatar-core">
-            <Avatar name={contact.displayName} src={contact.avatarPath} size={132} />
-            {#if isConnected && (callState.peerDeafened || callState.peerMuted)}
-              <div
-                class="voice-badge"
-                title={callState.peerDeafened
-                  ? t('chat.call.peerDeafened')
-                  : t('chat.call.peerMuted')}
+
+        {#if callState.localVideo}
+          <div
+            class="self"
+            role="group"
+            aria-label={t('chat.call.you')}
+            style:width="{selfBox.w}px"
+            style:height="{selfBox.h}px"
+            use:snapDrag={SELF_VIEW_DRAG}
+          >
+            <canvas class="media" class:mirrored={mirrorSelf} bind:this={selfCanvas}></canvas>
+            {#if callState.cameraFacing !== 'environment'}
+              <button
+                class="self-btn"
+                aria-label={t('chat.call.mirrorSelfView')}
+                title={t('chat.call.mirrorSelfView')}
+                aria-pressed={prefsState.mirrorSelfView}
+                onclick={() => prefsState.toggleMirrorSelfView()}
               >
-                {#if callState.peerDeafened}
-                  <HeadphoneOff size={26} />
-                {:else}
-                  <MicOff size={26} />
-                {/if}
-              </div>
+                <FlipHorizontal2 size={14} />
+              </button>
             {/if}
+          </div>
+        {/if}
+      {:else}
+        <div class="solo">
+          <div class="avatar-wrap" class:ringing style="--lvl:{voiceLevel}; --ava:{avatarSize}px">
+            <span class="halo"></span>
+            {#if ringing}<span class="halo echo"></span>{/if}
+            <div class="avatar-core">
+              <Avatar name={contact.displayName} src={contact.avatarPath} size={avatarSize} />
+              {#if isConnected && (callState.peerDeafened || callState.peerMuted)}
+                <div
+                  class="voice-badge"
+                  title={callState.peerDeafened
+                    ? t('chat.call.peerDeafened')
+                    : t('chat.call.peerMuted')}
+                >
+                  {#if callState.peerDeafened}
+                    <HeadphoneOff size={22} />
+                  {:else}
+                    <MicOff size={22} />
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          </div>
+
+          <div class="identity" data-tauri-drag-region>
+            <h2 class="name">{contact.displayName}</h2>
+            <div class="phase" class:live={isConnected}>{phaseLabel}</div>
+            <div class="trust" class:ok={contact.verified}>
+              {#if contact.verified}
+                <ShieldCheck size={13} />
+                <span>{t('chat.call.verified')}</span>
+              {:else}
+                <ShieldAlert size={13} />
+                <span>{t('chat.call.unverified')}</span>
+              {/if}
+            </div>
           </div>
         </div>
       {/if}
+    </div>
 
-      <div class="identity" data-tauri-drag-region>
-        <h2 class="name">{contact.displayName}</h2>
-        <div class="phase" class:live={isConnected}>{phaseLabel}</div>
-
-        <div class="trust" class:ok={contact.verified}>
-          {#if contact.verified}
-            <ShieldCheck size={13} />
-            <span>{t('chat.call.verified')}</span>
-          {:else}
-            <ShieldAlert size={13} />
-            <span>{t('chat.call.unverified')}</span>
-          {/if}
-        </div>
-      </div>
-
-      <div class="controls">
-        <div class="ctl-group">
+    <div class="controls" class:dense={showSpeaker}>
+      <div class="ctl-group">
+        <div class="ctl-split">
           <button
             class="round"
             class:active={callState.muted}
             style="--glow:{micGlow}"
             aria-pressed={callState.muted}
+            aria-label={muteLabel}
             onclick={() => callState.toggleMute()}
           >
             {#if callState.muted}<MicOff size={20} />{:else}<Mic size={20} />{/if}
           </button>
-          <span class="ctl-label">
-            {callState.muted ? t('chat.call.unmute') : t('chat.call.mute')}
-          </span>
+          {#if canPickAudio}
+            {@render caret('input', t('chat.call.microphone'))}
+            {#if menu === 'input'}{@render deviceMenu('input')}{/if}
+          {/if}
         </div>
+        <span class="ctl-label">{muteLabel}</span>
+      </div>
 
-        <div class="ctl-group">
+      <div class="ctl-group">
+        <div class="ctl-split">
           <button
             class="round"
             class:active={callState.deafened}
             aria-pressed={callState.deafened}
+            aria-label={deafenLabel}
             onclick={() => callState.toggleDeafen()}
           >
             {#if callState.deafened}<HeadphoneOff size={20} />{:else}<Headphones size={20} />{/if}
           </button>
-          <span class="ctl-label">
-            {callState.deafened ? t('chat.call.undeafen') : t('chat.call.deafen')}
-          </span>
+          {#if canPickAudio}
+            {@render caret('output', t('chat.call.output'))}
+            {#if menu === 'output'}{@render deviceMenu('output')}{/if}
+          {/if}
         </div>
+        <span class="ctl-label">{deafenLabel}</span>
+      </div>
 
-        {#if isConnected}
-          <div class="ctl-group">
-            {#if callState.canSendVideo}
-              <div class="ctl-split">
-                <button
-                  class="round"
-                  class:active={callState.localVideo}
-                  class:denied={callState.cameraDenied}
-                  aria-pressed={callState.localVideo}
-                  onclick={() => callState.toggleCamera()}
-                >
-                  {#if callState.localVideo}<Video size={20} />{:else}<VideoOff size={20} />{/if}
-                </button>
-                {#if callState.cameras.length > 1}
-                  <button
-                    class="caret"
-                    class:open={cameraMenuOpen}
-                    bind:this={cameraCaretEl}
-                    aria-haspopup="menu"
-                    aria-expanded={cameraMenuOpen}
-                    aria-label={t('chat.call.selectCamera')}
-                    title={t('chat.call.selectCamera')}
-                    onclick={openCameraMenu}
-                  >
-                    <ChevronUp size={12} />
-                  </button>
-                {/if}
-                {#if cameraMenuOpen}
-                  <div class="cam-menu" role="menu" bind:this={cameraMenuEl}>
-                    {#each callState.cameras as cam (cam.id)}
-                      <button
-                        class="menu-item"
-                        role="menuitemradio"
-                        aria-checked={cam.id === callState.selectedCameraId}
-                        onclick={() => pickCamera(cam.id)}
-                      >
-                        <span class="menu-check">
-                          {#if cam.id === callState.selectedCameraId}<Check size={13} />{/if}
-                        </span>
-                        <span class="menu-text">{cameraName(cam)}</span>
-                      </button>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
-              <span class="ctl-label">{cameraLabel}</span>
-            {:else}
-              <button class="round" disabled title={t('chat.call.videoUnsupported')}>
-                <VideoOff size={20} />
-              </button>
-              <span class="ctl-label">{t('chat.call.cameraOn')}</span>
-            {/if}
-          </div>
-        {/if}
-
+      {#if showSpeaker}
         <div class="ctl-group">
-          <button class="round decline" onclick={() => callState.end()}>
-            <PhoneOff size={20} />
+          <button
+            class="round"
+            class:active={callState.speaker}
+            aria-pressed={callState.speaker}
+            aria-label={t('chat.call.speaker')}
+            onclick={() => callState.toggleSpeaker()}
+          >
+            <Volume2 size={20} />
           </button>
-          <span class="ctl-label">{t('chat.call.hangup')}</span>
+          <span class="ctl-label">{t('chat.call.speaker')}</span>
         </div>
+      {/if}
+
+      {#if isConnected}
+        <div class="ctl-group">
+          {#if callState.canSendVideo}
+            <div class="ctl-split">
+              <button
+                class="round"
+                class:active={callState.localVideo}
+                class:denied={callState.cameraDenied}
+                aria-pressed={callState.localVideo}
+                aria-label={cameraLabel}
+                onclick={() => callState.toggleCamera()}
+              >
+                {#if callState.localVideo}<Video size={20} />{:else}<VideoOff size={20} />{/if}
+              </button>
+              {#if callState.cameras.length > 1}
+                {@render caret('camera', t('chat.call.selectCamera'))}
+              {/if}
+              {#if menu === 'camera'}
+                <div
+                  class="menu end"
+                  role="menu"
+                  use:dismissable={{ onDismiss: closeMenu, anchors: [menuAnchor] }}
+                >
+                  <div class="menu-head">{t('chat.call.cameraOn')}</div>
+                  {#each callState.cameras as cam (cam.id)}
+                    {@render menuItem(cameraName(cam), cam.id === callState.selectedCameraId, () =>
+                      pickCamera(cam.id)
+                    )}
+                  {/each}
+                </div>
+              {/if}
+            </div>
+            <span class="ctl-label">{cameraLabel}</span>
+          {:else}
+            <button
+              class="round"
+              disabled
+              aria-label={t('chat.call.cameraOn')}
+              title={t('chat.call.videoUnsupported')}
+            >
+              <VideoOff size={20} />
+            </button>
+            <span class="ctl-label">{t('chat.call.cameraOn')}</span>
+          {/if}
+        </div>
+      {/if}
+
+      <div class="ctl-group">
+        <button
+          class="round decline"
+          aria-label={t('chat.call.hangup')}
+          onclick={() => callState.end()}
+        >
+          <PhoneOff size={20} />
+        </button>
+        <span class="ctl-label">{t('chat.call.hangup')}</span>
       </div>
     </div>
   </div>
 {/if}
+
+{#snippet caret(kind: Menu, label: string)}
+  <button
+    class="caret"
+    class:open={menu === kind}
+    aria-haspopup="menu"
+    aria-expanded={menu === kind}
+    aria-label={label}
+    title={label}
+    onclick={(e) => toggleMenu(kind, e)}
+  >
+    <ChevronUp size={12} />
+  </button>
+{/snippet}
+
+{#snippet menuItem(label: string, checked: boolean, onpick: () => void)}
+  <button class="menu-item" role="menuitemradio" aria-checked={checked} onclick={onpick}>
+    <span class="menu-check">
+      {#if checked}<Check size={13} />{/if}
+    </span>
+    <span class="menu-text">{label}</span>
+  </button>
+{/snippet}
+
+{#snippet deviceMenu(kind: 'input' | 'output')}
+  {@const devices = callState.devices}
+  {@const names = (kind === 'input' ? devices?.inputs : devices?.outputs) ?? []}
+  {@const selected = (kind === 'input' ? devices?.selectedInput : devices?.selectedOutput) ?? null}
+  <div class="menu" role="menu" use:dismissable={{ onDismiss: closeMenu, anchors: [menuAnchor] }}>
+    <div class="menu-head">
+      {kind === 'input' ? t('chat.call.microphone') : t('chat.call.output')}
+    </div>
+    {@render menuItem(t('chat.call.systemDefault'), selected === null, () =>
+      pickDevice(kind, null)
+    )}
+    {#each names as name (name)}
+      {@render menuItem(name, selected === name, () => pickDevice(kind, name))}
+    {/each}
+    {#if devices && names.length === 0}
+      <div class="menu-empty">{t('chat.call.noDevices')}</div>
+    {/if}
+  </div>
+{/snippet}
 
 <style>
   .call-overlay {
@@ -383,23 +531,16 @@
     inset: 0;
     z-index: 600;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: calc(24px + var(--safe-top)) max(20px, var(--safe-right))
-      calc(24px + var(--safe-bottom)) max(20px, var(--safe-left));
-    animation: overlay-in 0.22s ease-out;
-  }
-  @keyframes overlay-in {
-    from {
-      opacity: 0;
-    }
+    flex-direction: column;
+    gap: 12px;
+    padding: calc(10px + var(--safe-top)) max(14px, var(--safe-right))
+      calc(22px + var(--safe-bottom)) max(14px, var(--safe-left));
+    outline: none;
   }
   .backdrop {
     position: absolute;
     inset: 0;
     background: var(--bg-primary);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
   }
   @supports (background: color-mix(in srgb, red 50%, transparent)) {
     .backdrop {
@@ -412,77 +553,86 @@
         var(--bg-primary);
     }
   }
-  .stage {
+
+  .topbar {
     position: relative;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+  }
+  .icon-btn {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    background: var(--bg-hover);
+    transition:
+      color var(--transition),
+      background var(--transition),
+      transform var(--transition);
+  }
+  @media (hover: hover) {
+    .icon-btn:hover {
+      color: var(--text-primary);
+      background: var(--surface-soft);
+    }
+  }
+  .icon-btn:active {
+    transform: scale(0.94);
+  }
+  .collapse {
+    justify-self: start;
+  }
+  :global(html.mac) .collapse {
+    margin-left: 64px;
+  }
+  .top-title {
+    grid-column: 2;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 22px;
-    width: 100%;
-    max-width: 340px;
+    gap: 2px;
+    min-width: 0;
+    max-width: min(56vw, 420px);
   }
-  .stage.video {
-    max-width: 900px;
-    padding-top: 46px;
-  }
-  .stage.video .minimize,
-  .stage.video .info-wrap {
-    top: 0;
-  }
-  .stage.video .tiles {
-    margin-top: 0;
-  }
-  .minimize {
-    position: absolute;
-    top: -8px;
-    right: -4px;
-    width: 38px;
-    height: 38px;
-    border-radius: 50%;
-    display: flex;
+  .top-name {
+    display: inline-flex;
     align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-    background: var(--bg-hover);
-    transition: all var(--transition);
+    gap: 6px;
+    max-width: 100%;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-primary);
   }
-  @media (hover: hover) {
-    .minimize:hover {
-      color: var(--text-primary);
-      background: var(--surface-soft);
-    }
+  .top-name-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .minimize:active {
-    transform: scale(0.94);
+  .shield {
+    display: flex;
+    flex-shrink: 0;
+    color: var(--warning);
+  }
+  .shield.ok {
+    color: var(--success);
   }
 
   .info-wrap {
-    position: absolute;
-    top: -8px;
-    left: -4px;
-    z-index: 3;
-  }
-  .info-btn {
-    width: 38px;
-    height: 38px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-    background: var(--bg-hover);
-    transition: all var(--transition);
-  }
-  @media (hover: hover) {
-    .info-btn:hover {
-      color: var(--text-primary);
-      background: var(--surface-soft);
-    }
+    position: relative;
+    grid-column: 3;
+    justify-self: end;
   }
   .quality-tip {
     position: absolute;
     top: calc(100% + 6px);
-    left: 0;
+    right: 0;
     width: max-content;
     max-width: 240px;
     display: flex;
@@ -500,7 +650,8 @@
       opacity var(--transition),
       transform var(--transition);
   }
-  .info-wrap:focus-within .quality-tip {
+  .info-wrap:focus-within .quality-tip,
+  .quality-tip.open {
     opacity: 1;
     transform: translateY(0);
   }
@@ -532,174 +683,78 @@
     line-height: 1.5;
   }
 
-  .avatar-wrap {
+  .stage {
     position: relative;
-    width: 132px;
-    height: 132px;
+    flex: 1;
+    min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-top: 12px;
+  }
+  .solo {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 22px;
+  }
+
+  .avatar-wrap {
+    position: relative;
+    width: var(--ava);
+    height: var(--ava);
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .avatar-core {
     position: relative;
     z-index: 2;
     border-radius: 50%;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--shadow-2);
   }
-  .ring {
+  .halo {
     position: absolute;
-    inset: 0;
+    inset: -14px;
     border-radius: 50%;
-    border: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
-    transform: scale(calc(1 + var(--lvl, 0) * 0.55));
-    opacity: calc(0.12 + var(--lvl, 0) * 0.8);
+    background: color-mix(in srgb, var(--success) 26%, transparent);
+    transform: scale(calc(0.84 + var(--lvl, 0) * 0.16));
+    opacity: calc(var(--lvl, 0) * 1.4);
     transition:
-      transform 0.12s ease-out,
-      opacity 0.12s ease-out;
+      transform 0.14s ease-out,
+      opacity 0.2s ease-out;
   }
-  .ring.r2 {
-    transform: scale(calc(1 + var(--lvl, 0) * 0.85));
-    opacity: calc(0.06 + var(--lvl, 0) * 0.45);
+  .avatar-wrap.ringing .halo {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    animation: halo-pulse 2.2s ease-out infinite;
   }
-  .ring.r3 {
-    transform: scale(calc(1 + var(--lvl, 0) * 1.15));
-    opacity: calc(0.03 + var(--lvl, 0) * 0.25);
+  .avatar-wrap.ringing .halo.echo {
+    animation-delay: 1.1s;
   }
-  .avatar-wrap.ringing .ring {
-    animation: ring-pulse 1.8s ease-out infinite;
-  }
-  .avatar-wrap.ringing .ring.r2 {
-    animation-delay: 0.3s;
-  }
-  .avatar-wrap.ringing .ring.r3 {
-    animation-delay: 0.6s;
-  }
-  @keyframes ring-pulse {
-    0% {
-      transform: scale(1);
-      opacity: 0.5;
+  @keyframes halo-pulse {
+    from {
+      transform: scale(0.84);
+      opacity: 0.9;
     }
-    100% {
-      transform: scale(1.7);
+    to {
+      transform: scale(1.08);
       opacity: 0;
     }
   }
-
-  .tiles {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    align-items: start;
-    gap: 12px;
-    width: 100%;
-    margin-top: 12px;
-    --tile-rows: 1;
-    --call-chrome: calc(336px + var(--safe-top) + var(--safe-bottom));
-    --tile-cap: calc(
-      (calc(var(--app-height, 100dvh) / var(--zoom, 1)) - var(--call-chrome)) / var(--tile-rows)
-    );
-  }
-  .tile {
-    position: relative;
-    width: 100%;
-    aspect-ratio: var(--tile-ar, 16 / 9);
-    max-width: calc(max(120px, min(60vh, var(--tile-cap))) * var(--tile-ar, 1.7778));
-    margin-inline: auto;
-    border-radius: var(--radius-md);
-    overflow: hidden;
-    background: var(--surface-soft);
-    border: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .tile-media {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    background: #000;
-  }
-  .mirrored {
-    transform: scaleX(-1);
-  }
-  .tile-avatar {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .tile-btn {
+  .voice-badge {
     position: absolute;
-    top: 8px;
-    right: 8px;
-    width: 26px;
-    height: 26px;
+    bottom: 0;
+    right: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    cursor: pointer;
-    opacity: 0.55;
-    transition:
-      opacity var(--transition),
-      color var(--transition);
-  }
-  @media (hover: hover) {
-    .tile-btn:hover {
-      opacity: 1;
-      color: var(--text-primary);
-    }
-  }
-  @supports (background: color-mix(in srgb, red 50%, transparent)) {
-    .tile-btn {
-      background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
-    }
-  }
-  .tile-name {
-    position: absolute;
-    left: 8px;
-    bottom: 8px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: var(--text-2xs);
-    color: var(--text-primary);
-    background: var(--bg-primary);
-  }
-  @supports (background: color-mix(in srgb, red 50%, transparent)) {
-    .tile-name {
-      background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
-    }
-  }
-  @media (max-width: 560px) {
-    .tiles {
-      grid-template-columns: 1fr;
-      --tile-rows: 2;
-    }
-    .tiles.side-by-side {
-      grid-template-columns: 1fr 1fr;
-      --tile-rows: 1;
-    }
-  }
-
-  @media (max-height: 520px) {
-    .stage.video {
-      gap: 10px;
-      padding-top: 38px;
-    }
-    .stage.video .name,
-    .stage.video .trust,
-    .stage.video .ctl-label {
-      display: none;
-    }
-    .stage.video .round {
-      width: 46px;
-      height: 46px;
-    }
-    .stage.video .tiles {
-      --call-chrome: calc(200px + var(--safe-top) + var(--safe-bottom));
-    }
+    background: var(--danger);
+    color: #fff;
+    border: 3px solid var(--bg-primary);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
   }
 
   .identity {
@@ -714,7 +769,7 @@
     font-weight: 600;
     color: var(--text-primary);
     margin: 0;
-    max-width: 300px;
+    max-width: min(300px, 80vw);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -729,21 +784,8 @@
   .phase.live {
     color: var(--accent-hover);
   }
-  .voice-badge {
-    position: absolute;
-    bottom: 2px;
-    right: 2px;
-    z-index: 3;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    background: var(--danger);
-    color: #fff;
-    border: 3px solid var(--bg-primary);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  .top-title .phase {
+    font-size: var(--text-2xs);
   }
   .trust {
     display: inline-flex;
@@ -762,22 +804,133 @@
     background: color-mix(in srgb, var(--success) 14%, transparent);
   }
 
-  .controls {
+  .remote {
+    position: relative;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: center;
-    gap: 26px;
-    margin-top: 8px;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    background: #000;
+  }
+  .remote.off {
+    width: 100%;
+    height: 100%;
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+  }
+  .media {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .mirrored {
+    transform: scaleX(-1);
+  }
+  .peer-state {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    color: #fff;
+    background: var(--danger);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  }
+  .self {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 2;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: #000;
+    border: 1px solid var(--border-light);
+    box-shadow: var(--shadow-3);
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      translate 0.42s cubic-bezier(0.2, 1.1, 0.3, 1),
+      scale 0.18s ease;
+  }
+  .self:global([data-dragging]) {
+    cursor: grabbing;
+    scale: 1.04;
+  }
+  .self-btn {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    opacity: 0.6;
+    transition:
+      opacity var(--transition),
+      color var(--transition);
+  }
+  @media (hover: hover) {
+    .self-btn:hover {
+      opacity: 1;
+      color: var(--text-primary);
+    }
+  }
+  @supports (background: color-mix(in srgb, red 50%, transparent)) {
+    .self-btn {
+      background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
+    }
+  }
+
+  .controls {
+    position: relative;
+    z-index: 3;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 76px;
+    justify-content: center;
+    column-gap: 14px;
   }
   .ctl-group {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 8px;
+    min-width: 0;
   }
   .ctl-label {
+    max-width: 100%;
     font-size: var(--text-2xs);
     color: var(--text-muted);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @media (max-width: 420px) {
+    .controls {
+      grid-auto-columns: 68px;
+      column-gap: 8px;
+    }
+    .controls.dense {
+      grid-auto-columns: 62px;
+      column-gap: 4px;
+    }
+    .controls.dense .round {
+      width: 52px;
+      height: 52px;
+    }
   }
   .ctl-split {
     position: relative;
@@ -798,12 +951,7 @@
     border: 1px solid var(--border);
     transition:
       color var(--transition),
-      background var(--transition),
-      transform var(--transition);
-  }
-  .caret.open {
-    color: var(--text-primary);
-    background: var(--surface-soft);
+      background var(--transition);
   }
   @media (hover: hover) {
     .caret:hover {
@@ -811,30 +959,85 @@
       background: var(--surface-soft);
     }
   }
+  .caret :global(svg) {
+    transition: transform var(--transition);
+  }
   .caret.open {
+    color: var(--text-primary);
+    background: var(--surface-soft);
+  }
+  .caret.open :global(svg) {
     transform: rotate(180deg);
   }
-  .cam-menu {
+
+  @media (pointer: coarse) {
+    .icon-btn::before,
+    .self-btn::before,
+    .caret::before {
+      content: '';
+      position: absolute;
+      width: 44px;
+      height: 44px;
+    }
+    .icon-btn::before {
+      top: -2px;
+      left: -2px;
+      border-radius: 50%;
+    }
+    .self-btn::before {
+      top: -6px;
+      right: -6px;
+    }
+    .caret::before {
+      top: -3px;
+      left: -3px;
+      border-radius: 50%;
+    }
+  }
+
+  .menu {
     position: absolute;
     bottom: calc(100% + 10px);
-    left: 50%;
-    transform: translateX(-50%);
+    left: 0;
     z-index: 4;
     display: flex;
     flex-direction: column;
     gap: 2px;
     width: max-content;
-    max-width: min(280px, 70vw);
+    min-width: 200px;
+    max-width: min(300px, calc(100vw - 32px));
+    max-height: min(360px, 50vh);
+    overflow-y: auto;
     padding: 6px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-3);
+    animation: menu-in 0.14s ease-out;
+  }
+  .menu.end {
+    left: auto;
+    right: 0;
+  }
+  @keyframes menu-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  .menu-head {
+    padding: 6px 10px 4px;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
   }
   .menu-item {
     display: flex;
     align-items: center;
     gap: 8px;
+    width: 100%;
     padding: 7px 10px;
     border-radius: var(--radius-sm);
     font-size: var(--text-sm);
@@ -863,6 +1066,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .menu-empty {
+    padding: 6px 10px;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+  }
+
   .round {
     width: 56px;
     height: 56px;
@@ -873,12 +1082,13 @@
     color: var(--text-primary);
     background: var(--surface-soft);
     border: 1px solid var(--border);
-    box-shadow: 0 0 0 calc(var(--glow, 0) * 6px)
-      color-mix(in srgb, var(--success) calc(var(--glow, 0) * 40%), transparent);
+    box-shadow: 0 0 0 calc(var(--glow, 0) * 3px)
+      color-mix(in srgb, var(--success) calc(var(--glow, 0) * 75%), transparent);
     transition:
       background var(--transition),
       color var(--transition),
-      transform var(--transition);
+      transform var(--transition),
+      box-shadow 0.14s ease-out;
   }
   @media (hover: hover) {
     .round:hover {
@@ -920,10 +1130,36 @@
     }
   }
 
+  @media (max-height: 520px) {
+    .call-overlay {
+      gap: 8px;
+      padding-bottom: calc(12px + var(--safe-bottom));
+    }
+    .solo {
+      gap: 12px;
+    }
+    .trust,
+    .ctl-label {
+      display: none;
+    }
+    .round {
+      width: 48px;
+      height: 48px;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .avatar-wrap.ringing .ring,
-    .ring {
+    .halo,
+    .self {
       transition: none;
+    }
+    .avatar-wrap.ringing .halo {
+      animation: none;
+      opacity: 0.6;
+      transform: none;
+    }
+    .menu {
+      animation: none;
     }
   }
 </style>

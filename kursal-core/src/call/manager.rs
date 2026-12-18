@@ -92,7 +92,7 @@ pub fn build_voice_state(call_id: MessageId, muted: bool, deafened: bool) -> Res
     }))
 }
 
-async fn broadcast_voice_state(
+pub(crate) async fn broadcast_voice_state(
     db: SharedDatabase,
     cmd_tx: &mpsc::Sender<SwarmCommand>,
     app_event_tx: &mpsc::Sender<AppEvent>,
@@ -179,6 +179,7 @@ pub async fn start_video(
     let quality = crate::storage::get_video_quality(&db.0);
     let camera_id = crate::call::capture::selected_camera();
     crate::call::capture::set_runtime(tokio::runtime::Handle::current());
+    crate::call::device_test::hand_camera_to_call().await;
 
     let format = tokio::task::spawn_blocking(move || {
         crate::call::capture::start(crate::call::capture::CaptureConfig { quality, camera_id })
@@ -319,6 +320,10 @@ fn slot() -> &'static Mutex<Option<ActiveCall>> {
     ACTIVE.get_or_init(|| Mutex::new(None))
 }
 
+pub(crate) async fn has_call() -> bool {
+    slot().lock().await.is_some()
+}
+
 const RING_TIMEOUT_SECS: u64 = 45;
 
 fn spawn_ring_timeout(
@@ -373,6 +378,7 @@ async fn timeout_fire(
     }
 
     teardown_media().await;
+    crate::call::native::ended(call_id, false);
     *guard = None;
     drop(guard);
 
@@ -511,6 +517,7 @@ async fn run_step(
     app_event_tx: &mpsc::Sender<AppEvent>,
 ) -> Result<bool> {
     let reason = end_reason(&input);
+    let local_end = matches!(input, CallInput::Decline | CallInput::LocalHangup);
     let was_connected = matches!(active.engine.state, CallState::Connected);
     let mut actions = active.engine.step(input);
     if matches!(active.engine.state, CallState::Connecting) {
@@ -522,6 +529,7 @@ async fn run_step(
     }
 
     if !was_connected && matches!(active.engine.state, CallState::Connected) {
+        crate::call::native::connected(active.call_id);
         store_call_record(
             &db,
             &active.peer,
@@ -568,6 +576,7 @@ async fn run_step(
 
     if matches!(active.engine.state, CallState::Ended) {
         teardown_media().await;
+        crate::call::native::ended(call_id, local_end);
         // Callers clear the slot only on Ok(true). A failed hangup send must not strand the call.
         if let Err(e) = executed {
             log::warn!("[call] failed to signal call end: {e}");
@@ -642,6 +651,10 @@ pub async fn start(
     .await?;
 
     if !ended {
+        crate::call::native::outgoing(
+            call_id,
+            &crate::call::native::caller_name(&db, &active.peer),
+        );
         *guard = Some(active);
         spawn_ring_timeout(call_id, db, app_event_tx.clone());
     }
@@ -730,6 +743,11 @@ pub async fn set_mute(
     app_event_tx: &mpsc::Sender<AppEvent>,
 ) -> Result<()> {
     crate::call::media::set_muted(muted).await;
+    crate::call::native::set_muted(muted);
+    app_event_tx
+        .send(AppEvent::CallLocalMute { muted })
+        .await
+        .ok();
     let _ = broadcast_voice_state(db, cmd_tx, app_event_tx).await;
     Ok(())
 }
@@ -791,11 +809,16 @@ pub async fn on_signal(
                 sample_rate,
             };
 
+            let native_ui = crate::call::native::incoming(
+                signal.call_id,
+                &crate::call::native::caller_name(&db, from),
+            );
             app_event_tx
                 .send(AppEvent::CallIncoming {
                     call_id: signal.call_id,
                     contact_id: from.user_id.clone(),
                     sample_rate,
+                    native_ui,
                 })
                 .await
                 .ok();

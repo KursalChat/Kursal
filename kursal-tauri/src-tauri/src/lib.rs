@@ -335,6 +335,7 @@ pub fn run() {
 
             let (core_cmd_tx, core_cmd_rx) = mpsc::channel::<CoreCommand>(32);
             let (app_event_tx, mut app_event_rx) = mpsc::channel::<AppEvent>(16);
+            kursal_core::call::native::init(core_cmd_tx.clone(), app_event_tx.clone());
             let network_arc = Arc::new(Mutex::new(network));
             let pending_nearby = Arc::new(Mutex::new(HashMap::new()));
 
@@ -549,6 +550,8 @@ pub fn run() {
             commands::log_frontend,
             commands::set_mute,
             commands::set_deafen,
+            commands::set_speaker,
+            commands::prefer_speaker,
             commands::set_audio_device,
             commands::list_audio_devices,
             commands::send_typing_indicator,
@@ -659,6 +662,11 @@ pub fn run() {
             commands::refresh_camera_rotation,
             commands::request_local_keyframe,
             commands::video_tx_channel,
+            commands::request_media_permission,
+            commands::start_audio_test,
+            commands::stop_audio_test,
+            commands::start_camera_test,
+            commands::stop_camera_test,
             commands::get_video_quality,
             commands::set_video_quality,
             commands::frontend_ready,

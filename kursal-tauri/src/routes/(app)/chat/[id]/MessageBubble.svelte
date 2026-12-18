@@ -466,9 +466,9 @@
 
       {#if isLast || showMetaAlways || layout === 'flat' || receivedAt}
         <div class="msg-meta" class:always-visible={showMetaAlways || !!receivedAt}>
-          <span class="msg-time" title={formatFullTimestamp(msg.timestamp)}
-            >{formatTime(msg.timestamp)}</span
-          >
+          <span class="msg-time" title={formatFullTimestamp(msg.timestamp)}>
+            {formatTime(msg.timestamp)}
+          </span>
           {#if receivedAt}
             <span
               class="msg-received-at"
@@ -592,9 +592,9 @@
                 </button>
                 <button class="menu-item" role="menuitem" {...activate(onTogglePin)}>
                   <Pin size={14} />
-                  <span
-                    >{msg.pinned ? t('chat.bubble.actionUnpin') : t('chat.bubble.actionPin')}</span
-                  >
+                  <span>
+                    {msg.pinned ? t('chat.bubble.actionUnpin') : t('chat.bubble.actionPin')}
+                  </span>
                 </button>
                 {#if canMarkUnread}
                   <button class="menu-item" role="menuitem" {...activate(onMarkUnread)}>

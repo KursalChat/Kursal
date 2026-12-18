@@ -13,6 +13,7 @@
 		14137334A2C9CD56E48C43D4 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BCB6133124F63490FFCDD057 /* QuartzCore.framework */; };
 		1FF138E305757B5C742060DF /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A98585FE9B16019B93BED848 /* AVFoundation.framework */; };
 		27718EF9873752374C674036 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0915A2ECF156877C70B60661 /* CoreGraphics.framework */; };
+		3880883117547CE91330D9AF /* CallKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ADBD58FFB6F78C60E8F63240 /* CallKit.framework */; };
 		4983C1045396362667825C15 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BBA4FC1672969F8CBFF93A34 /* CoreVideo.framework */; };
 		53F00FF20501B8D8812BD7DC /* KursalShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5E3C72D67E9106AAF8D44900 /* KursalShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		55001C47F9F6BE0E25625920 /* VideoToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DBA3D0080FBF0260C681B78C /* VideoToolbox.framework */; };
@@ -92,6 +93,7 @@
 		A43805F15EC09BF162A4FA9A /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		A98585FE9B16019B93BED848 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		AB8B18B7E63AB3C91C46A019 /* file.rs */ = {isa = PBXFileReference; path = file.rs; sourceTree = "<group>"; };
+		ADBD58FFB6F78C60E8F63240 /* CallKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CallKit.framework; path = System/Library/Frameworks/CallKit.framework; sourceTree = SDKROOT; };
 		BBA4FC1672969F8CBFF93A34 /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
 		BC5C9FB6704137D9DEC4D29A /* core_event.rs */ = {isa = PBXFileReference; path = core_event.rs; sourceTree = "<group>"; };
 		BC8EB51BC40FAB1E783D4518 /* android_ble.rs */ = {isa = PBXFileReference; path = android_ble.rs; sourceTree = "<group>"; };
@@ -122,6 +124,7 @@
 				BF4557244F9AFB12167D3669 /* SystemConfiguration.framework in Frameworks */,
 				5A69925BB579DBF3AE6E4390 /* CFNetwork.framework in Frameworks */,
 				1FF138E305757B5C742060DF /* AVFoundation.framework in Frameworks */,
+				3880883117547CE91330D9AF /* CallKit.framework in Frameworks */,
 				1277E56089ED83DEB461AC29 /* CoreMedia.framework in Frameworks */,
 				4983C1045396362667825C15 /* CoreVideo.framework in Frameworks */,
 				55001C47F9F6BE0E25625920 /* VideoToolbox.framework in Frameworks */,
@@ -219,6 +222,7 @@
 			isa = PBXGroup;
 			children = (
 				A98585FE9B16019B93BED848 /* AVFoundation.framework */,
+				ADBD58FFB6F78C60E8F63240 /* CallKit.framework */,
 				64EEA9998EFC77FDEE0DF3E0 /* CFNetwork.framework */,
 				5E336221FC9FC59C2C8D3E7F /* CoreBluetooth.framework */,
 				0915A2ECF156877C70B60661 /* CoreGraphics.framework */,

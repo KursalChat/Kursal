@@ -61,6 +61,7 @@
   import { appFocusState } from '#lib/state/appFocus.svelte.js';
   import { initAndroidInsets } from '#lib/utils/android-insets.js';
   import { setKeepConnectedStrings } from '#lib/api/androidBackground.js';
+  import { setCallChannelStrings } from '#lib/api/androidCalls.js';
 
   initAndroidInsets();
 
@@ -175,6 +176,12 @@
       text: t('notifications.keepConnectedText'),
       channelName: t('notifications.keepConnectedChannel'),
       channelDescription: t('notifications.keepConnectedChannelDescription'),
+    });
+    setCallChannelStrings({
+      incomingName: t('notifications.callsIncomingChannel'),
+      incomingDescription: t('notifications.callsIncomingChannelDescription'),
+      ongoingName: t('notifications.callsOngoingChannel'),
+      ongoingDescription: t('notifications.callsOngoingChannelDescription'),
     });
   });
 

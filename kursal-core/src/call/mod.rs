@@ -1,13 +1,26 @@
+#[cfg(target_os = "android")]
+pub mod android_audio;
+#[cfg(target_os = "android")]
+mod android_call;
+#[cfg(target_os = "android")]
+mod android_jni;
 pub mod apm;
 pub mod audio;
 pub mod capture;
 pub mod crypto;
+pub mod device_test;
 pub mod frame;
 #[cfg(target_os = "ios")]
 pub mod ios_audio;
+#[cfg(target_os = "ios")]
+mod ios_callkit;
+#[cfg(target_os = "ios")]
+pub mod ios_permission;
 pub mod jitter;
+pub mod level;
 pub mod manager;
 pub mod media;
+pub mod native;
 pub mod opus;
 pub mod signal;
 pub mod video;

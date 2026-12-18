@@ -283,9 +283,9 @@
     </div>
 
     <div class="actions">
-      <Button variant="secondary" onclick={onCancel} disabled={processing}
-        >{t('common.cancel')}</Button
-      >
+      <Button variant="secondary" onclick={onCancel} disabled={processing}>
+        {t('common.cancel')}
+      </Button>
       <Button onclick={handleConfirm} loading={processing} disabled={!img}>
         <Check size={13} /> Use photo
       </Button>

@@ -706,11 +706,11 @@
           {#each codeBlocks as block, i (i)}
             <div class="code-panel" style="top: {block.top}px; height: {block.height}px"></div>
           {/each}
-          <span class="mirror-text"
-            >{#each segments as segment, i (i)}{#if segment.code}<span class="mirror-code"
-                  >{@html segment.content}</span
-                >{:else}{segment.content}{/if}{/each}</span
-          >
+          <span class="mirror-text">
+            {#each segments as segment, i (i)}{#if segment.code}<span class="mirror-code">
+                  {@html segment.content}
+                </span>{:else}{segment.content}{/if}{/each}
+          </span>
         </div>
         <textarea
           bind:this={composerEl}
@@ -735,9 +735,9 @@
       </div>
 
       {#if nearLimit}
-        <span class="char-count" class:over={inputText.length > MAX_MESSAGE_LENGTH}
-          >{MAX_MESSAGE_LENGTH - inputText.length}</span
-        >
+        <span class="char-count" class:over={inputText.length > MAX_MESSAGE_LENGTH}>
+          {MAX_MESSAGE_LENGTH - inputText.length}
+        </span>
       {/if}
 
       <button

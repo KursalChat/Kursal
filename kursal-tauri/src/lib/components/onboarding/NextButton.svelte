@@ -29,8 +29,10 @@
       stroke-width="2.6"
       stroke-linecap="round"
       stroke-linejoin="round"
-      aria-hidden="true"><path d="M4 12h15M13 6.5 19 12l-6 5.5" /></svg
+      aria-hidden="true"
     >
+      <path d="M4 12h15M13 6.5 19 12l-6 5.5" />
+    </svg>
   {/if}
 </button>
 

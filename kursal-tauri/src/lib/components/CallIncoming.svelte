@@ -112,6 +112,7 @@
     flex-shrink: 0;
   }
   .btn {
+    position: relative;
     width: 38px;
     height: 38px;
     border-radius: 50%;
@@ -150,6 +151,14 @@
     }
     70% {
       box-shadow: 0 0 0 10px color-mix(in srgb, var(--success) 0%, transparent);
+    }
+  }
+  @media (pointer: coarse) {
+    .btn::before {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 50%;
     }
   }
   @media (prefers-reduced-motion: reduce) {

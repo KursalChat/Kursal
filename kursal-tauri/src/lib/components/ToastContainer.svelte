@@ -21,14 +21,18 @@
           onclick={() => {
             action.onClick();
             notifications.dismiss(toast.id);
-          }}>{action.label}</button
+          }}
         >
+          {action.label}
+        </button>
       {/if}
       <button
         class="toast-dismiss"
         onclick={() => notifications.dismiss(toast.id)}
-        aria-label={t('common.close')}>×</button
+        aria-label={t('common.close')}
       >
+        ×
+      </button>
     </div>
   {/each}
 </div>

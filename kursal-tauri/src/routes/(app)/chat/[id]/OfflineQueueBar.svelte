@@ -28,9 +28,9 @@
     <div class="queue-bar pending" title={t('chat.offlineQueue.pendingUploadTitle')}>
       <span class="icon"><CloudUpload size={16} /></span>
       {#if mixed}
-        <span class="label"
-          >{t('chat.offlineQueue.mixed', { uploading: pendingUpload, stored: inMailbox })}</span
-        >
+        <span class="label">
+          {t('chat.offlineQueue.mixed', { uploading: pendingUpload, stored: inMailbox })}
+        </span>
       {:else}
         <span class="count">{pendingUpload}</span>
         <span class="label">{t('chat.offlineQueue.pendingUpload')}</span>

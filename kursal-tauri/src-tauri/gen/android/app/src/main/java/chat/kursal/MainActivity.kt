@@ -20,6 +20,7 @@ class MainActivity : TauriActivity() {
   private val bars = BarsBridge()
   private val perms = PermsBridge()
   private val background = BackgroundBridge()
+  private val calls = CallsBridge()
   private var webView: WebView? = null
 
   private class PermRequest(val token: String, val permissions: Array<String>)
@@ -45,6 +46,7 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     goEdgeToEdge()
     takeShareIntent(intent)
+    CallUi.takeIntent(this, intent)
   }
 
   override fun onStart() {
@@ -84,6 +86,7 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     takeShareIntent(intent)
+    CallUi.takeIntent(this, intent)
   }
 
   private fun takeShareIntent(intent: Intent?) {
@@ -100,6 +103,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(bars, "__kursalBars")
     webView.addJavascriptInterface(perms, "__kursalPerms")
     webView.addJavascriptInterface(background, "__kursalBackground")
+    webView.addJavascriptInterface(calls, "__kursalCalls")
 
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
       val barInsets = windowInsets.getInsets(
@@ -225,6 +229,24 @@ class MainActivity : TauriActivity() {
       BackgroundPrefs.setStrings(
         this@MainActivity,
         BackgroundPrefs.Strings(title, text, channelName, channelDescription),
+      )
+    }
+  }
+
+  inner class CallsBridge {
+    @JavascriptInterface
+    fun setStrings(
+      incomingName: String,
+      incomingDescription: String,
+      ongoingName: String,
+      ongoingDescription: String,
+    ) {
+      CallService.setStrings(
+        this@MainActivity,
+        incomingName,
+        incomingDescription,
+        ongoingName,
+        ongoingDescription,
       )
     }
   }

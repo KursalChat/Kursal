@@ -349,9 +349,9 @@
     </div>
     <div class="files-actions">
       {#if selection.size > 0}
-        <span class="selection-count"
-          >{t('settings.storage.selectedCount', { count: selection.size })}</span
-        >
+        <span class="selection-count">
+          {t('settings.storage.selectedCount', { count: selection.size })}
+        </span>
         <button class="bulk-revoke-btn" onclick={handleBulkRevoke}>
           <Trash2 size={12} />
           {t('settings.storage.revokeButton')}
@@ -420,9 +420,9 @@
                     <FolderSearch size={13} />
                   </button>
                 {/if}
-                <button class="revoke-btn" onclick={() => handleRevoke(f.id)}
-                  >{t('settings.storage.revokeButton')}</button
-                >
+                <button class="revoke-btn" onclick={() => handleRevoke(f.id)}>
+                  {t('settings.storage.revokeButton')}
+                </button>
               </td>
             </tr>
           {/each}

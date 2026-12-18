@@ -1,5 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
-import type { AudioDevices, CameraInfo } from '#lib/types.js';
+import type { AudioDevices, CameraInfo, CameraPreview } from '#lib/types.js';
 
 export const startCall = (contactId: string): Promise<string> =>
   invoke('start_call', { contactId });
@@ -13,6 +13,10 @@ export const hangup = (callId: string): Promise<void> => invoke('hangup', { call
 export const setMute = (muted: boolean): Promise<void> => invoke('set_mute', { muted });
 
 export const setDeafen = (deafened: boolean): Promise<void> => invoke('set_deafen', { deafened });
+
+export const setSpeaker = (enabled: boolean): Promise<void> => invoke('set_speaker', { enabled });
+
+export const preferSpeaker = (): Promise<boolean> => invoke('prefer_speaker');
 
 export const listAudioDevices = (): Promise<AudioDevices> => invoke('list_audio_devices');
 
@@ -39,6 +43,15 @@ export const refreshCameraRotation = (angle: number): Promise<void> =>
   invoke('refresh_camera_rotation', { angle });
 
 export const requestLocalKeyframe = (): Promise<void> => invoke('request_local_keyframe');
+
+export const startAudioTest = (): Promise<void> => invoke('start_audio_test');
+
+export const stopAudioTest = (): Promise<void> => invoke('stop_audio_test');
+
+export const startCameraTest = (cameraId: string | null): Promise<CameraPreview> =>
+  invoke('start_camera_test', { cameraId });
+
+export const stopCameraTest = (): Promise<void> => invoke('stop_camera_test');
 
 function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);

@@ -23,9 +23,12 @@ default = ["calls", "ble"]
 calls = [
     "dep:audiopus",
     "dep:cpal",
+    "dep:ndk",
     "dep:ringbuf",
     "dep:webrtc-audio-processing",
     "dep:objc2-avf-audio",
+    "dep:objc2-call-kit",
+    "dep:block2",
     "dep:objc2",
     "dep:dispatch2",
     "dep:objc2-core-foundation",
@@ -134,8 +137,30 @@ apple-native-keyring-store = { workspace = true, features = [
 apple-native-keyring-store = { workspace = true, features = ["protected"] }
 objc2-avf-audio = { workspace = true, optional = true, features = [
     "AVAudioSession",
+    "AVAudioSessionRoute",
     "AVAudioSessionTypes",
 ] }
+objc2-call-kit = { workspace = true, optional = true, features = [
+    "std",
+    "block2",
+    "dispatch2",
+    "objc2-avf-audio",
+    "CXAction",
+    "CXAnswerCallAction",
+    "CXCallAction",
+    "CXCallController",
+    "CXCallUpdate",
+    "CXEndCallAction",
+    "CXError",
+    "CXHandle",
+    "CXProvider",
+    "CXProviderConfiguration",
+    "CXSetHeldCallAction",
+    "CXSetMutedCallAction",
+    "CXStartCallAction",
+    "CXTransaction",
+] }
+block2 = { workspace = true, optional = true, features = ["std"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { workspace = true, optional = true }
@@ -151,6 +176,11 @@ objc2-foundation = { workspace = true, optional = true, features = [
     "NSArray",
     "NSString",
     "NSEnumerator",
+    "NSError",
+    "NSKeyValueObserving",
+    "NSSet",
+    "NSUUID",
+    "NSValue",
 ] }
 objc2-av-foundation = { workspace = true, optional = true, features = [
     "AVCaptureDevice",
@@ -160,10 +190,12 @@ objc2-av-foundation = { workspace = true, optional = true, features = [
     "AVCaptureVideoDataOutput",
     "AVCaptureSessionPreset",
     "AVMediaFormat",
+    "block2",
     "dispatch2",
     "objc2-core-foundation",
     "objc2-core-media",
     "objc2-core-video",
+    "objc2-quartz-core",
 ] }
 objc2-core-media = { workspace = true, optional = true, features = [
     "CMSampleBuffer",
@@ -191,6 +223,7 @@ objc2-video-toolbox = { workspace = true, optional = true, features = [
 android-native-keyring-store = { workspace = true }
 ndk-context = { workspace = true }
 jni = { workspace = true }
+ndk = { workspace = true, optional = true, features = ["audio", "api-level-28"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = { workspace = true }

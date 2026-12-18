@@ -1,16 +1,17 @@
-use crate::Result;
 use crate::api::AppEvent;
 use crate::call::apm::Apm;
-use crate::call::audio::{self, AudioHandle, to_i16_sample};
+use crate::call::audio::{self, AudioHandle, AudioIo, to_i16_sample};
 use crate::call::crypto::CallKeys;
 use crate::call::frame::{decode_frame, encode_frame};
 use crate::call::jitter::{JitterBuffer, JitterOut};
+use crate::call::level::{LevelMeter, SharedLevel};
 use crate::call::opus::OpusCodec;
 use crate::crypto::stream::{stream_decrypt_aad, stream_encrypt_aad};
 use crate::messaging::enums::MessageId;
 use crate::network::swarm::SwarmCommand;
 use crate::storage::SharedDatabase;
 use crate::sync::LockExt;
+use crate::{KursalError, Result};
 use futures::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use libp2p::{PeerId, Stream};
 use ringbuf::traits::{Consumer, Producer};
@@ -24,6 +25,17 @@ use tokio_util::sync::CancellationToken;
 const MAX_FRAME_BYTES: usize = 8192;
 const JITTER_FRAMES: usize = 3;
 const STREAM_TIMEOUT: Duration = Duration::from_secs(10);
+const LEVEL_EVERY_FRAMES: u8 = 3;
+
+static WANT_MUTED: AtomicBool = AtomicBool::new(false);
+static WANT_DEAFENED: AtomicBool = AtomicBool::new(false);
+
+fn wanted_voice() -> (bool, bool) {
+    (
+        WANT_MUTED.load(Ordering::Relaxed),
+        WANT_DEAFENED.load(Ordering::Relaxed),
+    )
+}
 
 fn frame_samples(sample_rate: u32) -> usize {
     (sample_rate / 50) as usize
@@ -113,15 +125,34 @@ pub fn establish(
             log::info!("[call] media: call ended before the stream arrived, dropping it");
             return;
         }
-        match start_session(keys, stream, app_event_tx.clone(), sample_rate) {
+        crate::call::device_test::stop_audio_test().await;
+        let (muted, deafened) = wanted_voice();
+        let audio =
+            match tokio::task::spawn_blocking(move || audio::start(sample_rate, muted, deafened))
+                .await
+            {
+                Ok(result) => result,
+                Err(e) => Err(KursalError::Network(format!("audio task: {e}"))),
+            };
+        match audio
+            .and_then(|audio| start_session(keys, stream, audio, app_event_tx.clone(), sample_rate))
+        {
             Ok(session) => {
                 let mut slot = session_slot().lock().await;
                 if cancel.is_cancelled() {
                     session.shutdown();
                     return;
                 }
+                let (muted, deafened) = wanted_voice();
+                session.audio.set_muted(muted);
+                session.audio.set_deafened(deafened);
                 *slot = Some(session);
+                drop(slot);
                 log::info!("[call] media session started");
+                if muted || deafened {
+                    let _ = crate::call::manager::broadcast_voice_state(db, &cmd_tx, &app_event_tx)
+                        .await;
+                }
             }
             Err(e) => {
                 log::error!("[call] media session error: {e}");
@@ -139,15 +170,20 @@ pub async fn stop() {
     if let Some(session) = session_slot().lock().await.take() {
         session.shutdown();
     }
+    WANT_MUTED.store(false, Ordering::Relaxed);
+    WANT_DEAFENED.store(false, Ordering::Relaxed);
+    audio::reset_speaker();
 }
 
 pub async fn set_muted(muted: bool) {
+    WANT_MUTED.store(muted, Ordering::Relaxed);
     if let Some(session) = session_slot().lock().await.as_ref() {
         session.audio.set_muted(muted);
     }
 }
 
 pub async fn set_deafened(deafened: bool) {
+    WANT_DEAFENED.store(deafened, Ordering::Relaxed);
     if let Some(session) = session_slot().lock().await.as_ref() {
         session.audio.set_deafened(deafened);
     }
@@ -198,22 +234,23 @@ async fn await_incoming(peer_id: PeerId) -> Option<Stream> {
 fn start_session(
     keys: CallKeys,
     stream: Stream,
+    (audio, speaker_prod, mic_cons): AudioIo,
     app_event_tx: mpsc::Sender<AppEvent>,
     sample_rate: u32,
 ) -> Result<Session> {
-    let (audio, speaker_prod, mic_cons) = audio::start(sample_rate)?;
     let stop = Arc::new(AtomicBool::new(false));
     let notify = Arc::new(Notify::new());
     let (read_half, write_half) = stream.split();
     let jitter = Arc::new(Mutex::new(JitterBuffer::new(JITTER_FRAMES)));
     let apm = Apm::new(sample_rate).ok().map(Arc::new);
+    let mic_level = SharedLevel::default();
 
     spawn_tx(
         write_half,
         mic_cons,
         keys.tx,
         stop.clone(),
-        app_event_tx,
+        mic_level.clone(),
         apm.clone(),
         sample_rate,
     );
@@ -224,7 +261,15 @@ fn start_session(
         stop.clone(),
         notify.clone(),
     );
-    spawn_player(speaker_prod, jitter, stop.clone(), apm, sample_rate);
+    spawn_player(
+        speaker_prod,
+        jitter,
+        stop.clone(),
+        apm,
+        sample_rate,
+        mic_level,
+        app_event_tx,
+    );
 
     Ok(Session {
         stop,
@@ -238,7 +283,7 @@ fn spawn_tx(
     mut mic_cons: HeapCons<i16>,
     tx_key: [u8; 32],
     stop: Arc<AtomicBool>,
-    app_event_tx: mpsc::Sender<AppEvent>,
+    mic_level: SharedLevel,
     apm: Option<Arc<Apm>>,
     sample_rate: u32,
 ) {
@@ -256,7 +301,7 @@ fn spawn_tx(
         let mut acc: Vec<i16> = Vec::with_capacity(frame_samples * 4);
         let mut f32buf = vec![0f32; apm_frame];
         let mut seq: u64 = 0;
-        let mut level_tick: u8 = 0;
+        let mut mic_meter = LevelMeter::default();
         while !stop.load(Ordering::Relaxed) {
             while let Some(s) = mic_cons.try_pop() {
                 raw.push(s);
@@ -281,15 +326,7 @@ fn spawn_tx(
             }
             while acc.len() >= frame_samples {
                 let frame: Vec<i16> = acc.drain(..frame_samples).collect();
-                level_tick = level_tick.wrapping_add(1);
-                if level_tick.is_multiple_of(3) {
-                    let sum: f32 = frame.iter().map(|&s| f32::from(s) * f32::from(s)).sum();
-                    let rms = (sum / frame.len() as f32).sqrt() / 32768.0;
-                    let _ = app_event_tx.try_send(AppEvent::CallLevel {
-                        mic: rms,
-                        remote: 0.0,
-                    });
-                }
+                mic_level.store(mic_meter.update(&frame));
                 let pkt = match codec.encode(&frame) {
                     Ok(p) => p,
                     Err(_) => continue,
@@ -410,6 +447,8 @@ fn spawn_player(
     stop: Arc<AtomicBool>,
     apm: Option<Arc<Apm>>,
     sample_rate: u32,
+    mic_level: SharedLevel,
+    app_event_tx: mpsc::Sender<AppEvent>,
 ) {
     tokio::spawn(async move {
         let mut codec = match OpusCodec::new(sample_rate) {
@@ -424,6 +463,9 @@ fn spawn_player(
         let mut out = vec![0i16; frame_samples];
         let mut f32buf = vec![0f32; apm_frame];
         let mut ticker = tokio::time::interval(Duration::from_millis(20));
+        let mut remote_meter = LevelMeter::default();
+        let mut level_tick: u8 = 0;
+        let mut was_quiet = false;
         while !stop.load(Ordering::Relaxed) {
             ticker.tick().await;
             let decoded = match jitter.lock().await.pop() {
@@ -431,6 +473,20 @@ fn spawn_player(
                 JitterOut::Conceal => codec.decode(None, &mut out).is_ok(),
                 JitterOut::Empty => false,
             };
+            let remote = if decoded {
+                remote_meter.update(&out)
+            } else {
+                remote_meter.decay()
+            };
+            level_tick = level_tick.wrapping_add(1);
+            if level_tick.is_multiple_of(LEVEL_EVERY_FRAMES) {
+                let mic = mic_level.load();
+                let quiet = mic <= 0.0 && remote <= 0.0;
+                if !quiet || !was_quiet {
+                    let _ = app_event_tx.try_send(AppEvent::CallLevel { mic, remote });
+                }
+                was_quiet = quiet;
+            }
             if !decoded {
                 continue;
             }

@@ -167,6 +167,10 @@ pub enum AppEvent {
         call_id: MessageId,
         contact_id: UserId,
         sample_rate: u32,
+        native_ui: bool,
+    },
+    CallNativeUiFailed {
+        call_id: MessageId,
     },
     CallState {
         call_id: MessageId,
@@ -175,6 +179,10 @@ pub enum AppEvent {
     CallLevel {
         mic: f32,
         remote: f32,
+    },
+    AudioTest {
+        phase: String,
+        level: f32,
     },
     CallEnded {
         call_id: MessageId,
@@ -204,6 +212,9 @@ pub enum AppEvent {
         call_id: MessageId,
         muted: bool,
         deafened: bool,
+    },
+    CallLocalMute {
+        muted: bool,
     },
 }
 
@@ -423,6 +434,15 @@ pub enum CoreCommand {
         reply: Reply<Result<()>>,
     },
     #[cfg(feature = "calls")]
+    SetSpeaker {
+        enabled: bool,
+        reply: Reply<Result<()>>,
+    },
+    #[cfg(feature = "calls")]
+    PreferSpeaker {
+        reply: Reply<Result<bool>>,
+    },
+    #[cfg(feature = "calls")]
     SetAudioDevice {
         kind: String,
         name: Option<String>,
@@ -431,5 +451,22 @@ pub enum CoreCommand {
     #[cfg(feature = "calls")]
     ListAudioDevices {
         reply: Reply<Result<crate::call::audio::AudioDevices>>,
+    },
+    #[cfg(feature = "calls")]
+    StartAudioTest {
+        reply: Reply<Result<()>>,
+    },
+    #[cfg(feature = "calls")]
+    StopAudioTest {
+        reply: Reply<Result<()>>,
+    },
+    #[cfg(feature = "calls")]
+    StartCameraTest {
+        camera_id: Option<String>,
+        reply: Reply<Result<crate::dto::CameraPreviewDto>>,
+    },
+    #[cfg(feature = "calls")]
+    StopCameraTest {
+        reply: Reply<Result<()>>,
     },
 }

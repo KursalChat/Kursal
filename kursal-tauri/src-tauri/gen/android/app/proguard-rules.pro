@@ -35,5 +35,12 @@
 -keep class com.nonpolynomial.btleplug.** { *; }
 -keep class io.github.gedgygedgy.rust.** { *; }
 
+# Call audio routing and system call UI; only ever called from Rust over JNI.
+-keep class chat.kursal.CallAudio { *; }
+-keep class chat.kursal.CallUi { *; }
+
+# Video call camera capture; only ever called from Rust over JNI.
+-keep class chat.kursal.CameraCapture { *; }
+
 # Window insets bridge; only ever called from the WebView's JS context.
 -keep class chat.kursal.MainActivity$InsetsBridge { *; }

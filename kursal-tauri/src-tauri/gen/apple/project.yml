@@ -86,6 +86,7 @@ targets:
       - sdk: SystemConfiguration.framework
       - sdk: CFNetwork.framework
       - sdk: AVFoundation.framework
+      - sdk: CallKit.framework
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
       - sdk: VideoToolbox.framework

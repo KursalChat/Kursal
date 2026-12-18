@@ -22,6 +22,4 @@ pub(super) fn set_bitrate(bps: u32) {
     apple_session::set_bitrate(bps);
 }
 
-pub(super) fn refresh_rotation() {
-    apple_session::refresh_rotation();
-}
+pub(super) fn refresh_rotation() {}

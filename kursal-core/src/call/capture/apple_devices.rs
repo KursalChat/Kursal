@@ -64,7 +64,22 @@ pub fn find(unique_id: Option<&str>) -> Option<Retained<AVCaptureDevice>> {
                 .devices()
                 .iter()
                 .find(|device| device.uniqueID().to_string() == id),
+            #[cfg(target_os = "ios")]
+            None => {
+                front_camera().or_else(|| AVCaptureDevice::defaultDeviceWithMediaType(media_type))
+            }
+            #[cfg(target_os = "macos")]
             None => AVCaptureDevice::defaultDeviceWithMediaType(media_type),
         }
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn front_camera() -> Option<Retained<AVCaptureDevice>> {
+    unsafe {
+        discovery()?
+            .devices()
+            .iter()
+            .find(|device| device.position() == AVCaptureDevicePosition::Front)
     }
 }

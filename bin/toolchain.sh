@@ -4,7 +4,7 @@
 #   source bin/toolchain.sh <android|ios>
 
 TOOLCHAIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ANDROID_API=26
+ANDROID_API=28
 
 export OPUS_NO_PKG=1
 export OPUS_STATIC=1

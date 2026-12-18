@@ -36,7 +36,7 @@
         aria-label={t('chat.call.expand')}
         title={t('chat.call.expand')}
       >
-        <span class="ava" class:live={isConnected && callState.remoteLevel > 0.05}>
+        <span class="ava" class:live={callState.peerSpeaking}>
           <Avatar name={contact.displayName} src={contact.avatarPath} size={26} />
           {#if isConnected && callState.peerDeafened}
             <span class="vs-badge" title={t('chat.call.peerDeafened')}>
@@ -142,6 +142,7 @@
     font-variant-numeric: tabular-nums;
   }
   .hangup {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -156,6 +157,13 @@
   @media (hover: hover) {
     .hangup:hover {
       filter: brightness(1.1);
+    }
+  }
+  @media (pointer: coarse) {
+    .hangup::before {
+      content: '';
+      position: absolute;
+      inset: -7px -6px;
     }
   }
 </style>

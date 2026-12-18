@@ -12,6 +12,8 @@ mod android;
 mod apple_devices;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_encoder;
+#[cfg(target_os = "ios")]
+mod apple_rotation;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_session;
 #[cfg(target_os = "ios")]
@@ -22,8 +24,6 @@ mod linux;
 mod macos;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod openh264_encoder;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod orientation;
 #[cfg(not(any(
     target_os = "android",
     target_os = "ios",

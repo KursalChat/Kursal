@@ -27,7 +27,11 @@
     "keepConnectedTitle": "Staying connected",
     "keepConnectedText": "Messages and calls reach you until the timer runs out.",
     "keepConnectedChannel": "Background connection",
-    "keepConnectedChannelDescription": "Shown while Kursal stays reachable after you leave the app."
+    "keepConnectedChannelDescription": "Shown while Kursal stays reachable after you leave the app.",
+    "callsIncomingChannel": "Incoming calls",
+    "callsIncomingChannelDescription": "Rings when a contact calls you.",
+    "callsOngoingChannel": "Ongoing calls",
+    "callsOngoingChannelDescription": "Shown while you are in a call."
   },
   "commandPalette": {
     "ariaLabel": "Command menu",
@@ -726,6 +730,7 @@
       "unmute": "Unmute",
       "deafen": "Deafen",
       "undeafen": "Undeafen",
+      "speaker": "Speaker",
       "startCall": "Start voice call",
       "missed": "Missed call",
       "declined": "Call declined",
@@ -800,7 +805,20 @@
       "audioDescription": "Default microphone and speaker for calls.",
       "microphoneRow": "Microphone",
       "speakerRow": "Speaker",
-      "systemDefault": "System default"
+      "systemDefault": "System default",
+      "testCard": "Test devices",
+      "testDescription": "Check your microphone, speaker and camera. Nothing leaves this device.",
+      "testAudioRow": "Microphone and speaker",
+      "testAudioHint": "Records 5 seconds, then plays it back.",
+      "testRecording": "Recording… say something.",
+      "testPlaying": "Playing back…",
+      "testLevel": "Sound level",
+      "testAudioStart": "Test",
+      "testStop": "Stop",
+      "testCameraRow": "Camera",
+      "testCameraHint": "Preview what others will see.",
+      "testCameraStart": "Preview",
+      "testInCall": "Unavailable during a call."
     },
     "account": {
       "heading": "Account",
