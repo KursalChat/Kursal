@@ -15,7 +15,7 @@ pub const KAD_MAX_AGE: u64 = 10 * 60;
 pub const KAD_LONG_MAX_AGE: u64 = 3 * 7 * 24 * 60 * 60;
 
 pub const KAD_VALIDATED_QUEUE: usize = 64;
-const KAD_CONCURRENT_VALIDATIONS: usize = 4;
+pub const KAD_CONCURRENT_VALIDATIONS: usize = 4;
 
 static VALIDATION_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(KAD_CONCURRENT_VALIDATIONS)));

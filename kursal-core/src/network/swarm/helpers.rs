@@ -16,12 +16,38 @@ use tokio::sync::{mpsc, oneshot};
 const MEDIA_STREAM_TRIES: usize = 20;
 const MEDIA_STREAM_RETRY: Duration = Duration::from_millis(100);
 const DHT_PUT_TIMEOUT: Duration = Duration::from_secs(90);
+const CONNECTION_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 
 pub async fn dht_put_was_stored(reply_rx: oneshot::Receiver<bool>) -> bool {
     matches!(
         tokio::time::timeout(DHT_PUT_TIMEOUT, reply_rx).await,
         Ok(Ok(true))
     )
+}
+
+pub async fn put_in_dht(
+    cmd_tx: &mpsc::Sender<SwarmCommand>,
+    key: [u8; 32],
+    value: Vec<u8>,
+    max_age_secs: u64,
+) -> bool {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let put = SwarmCommand::PublishDht {
+        key: key.to_vec(),
+        value,
+        expires: Some(max_age_secs),
+        reply_tx: Some(reply_tx),
+    };
+    cmd_tx.send(put).await.is_ok() && dht_put_was_stored(reply_rx).await
+}
+
+pub async fn wait_for_connection(cmd_tx: &mpsc::Sender<SwarmCommand>, max_wait: Duration) -> bool {
+    let connected = async {
+        while get_connected_peer_count(cmd_tx).await == 0 {
+            tokio::time::sleep(CONNECTION_CHECK_INTERVAL).await;
+        }
+    };
+    tokio::time::timeout(max_wait, connected).await.is_ok()
 }
 
 pub async fn is_peer_connected(cmd_tx: &mpsc::Sender<SwarmCommand>, peer_id: PeerId) -> bool {

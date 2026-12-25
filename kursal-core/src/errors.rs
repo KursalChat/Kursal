@@ -43,6 +43,8 @@ pub enum KursalError {
     UnstrippableImage,
     #[error("file offer not found")]
     FileOfferNotFound,
+    #[error("not connected to the network")]
+    NotConnected,
 
     // Typed external sources: just use `?`
     #[error("IO error: {0}")]

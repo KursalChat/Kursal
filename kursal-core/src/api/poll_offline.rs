@@ -17,7 +17,7 @@ use crate::{
         StoredMessage,
         enums::{DeliveryReceipt, Direction, KursalMessage, MessageId, MessageStatus},
         offline::{
-            BundleInner, advance_recv_past, consume_skipped, decode_bundle, drop_acked_bundles,
+            BundleInner, ack_delivered, advance_recv_past, consume_skipped, decode_bundle,
             recv_keys_at, skip_recv_current, update_contact, update_offline,
         },
     },
@@ -509,11 +509,7 @@ async fn dispatch_offline_kmessage(
 
         KursalMessage::DeliveryReceipt(receipt) => {
             let msg_id = receipt.message_id;
-            update_offline(&db, &contact.user_id, move |o| {
-                drop_acked_bundles(o, &msg_id);
-                Ok(())
-            })
-            .await?;
+            ack_delivered(&contact.user_id, &msg_id, &db).await?;
             let mut batch = db.batch()?;
             crate::messaging::offline::clear_pending_ack_into(
                 &mut batch,

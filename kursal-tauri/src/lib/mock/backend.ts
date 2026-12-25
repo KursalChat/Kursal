@@ -63,6 +63,7 @@ const warned = new Set<string>();
 let statsTimer: Timer | null = null;
 let mockCliInstalled = false;
 let retryingStartup = false;
+let online = true;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -165,6 +166,16 @@ function sendText(contactId: string, text: string, replyTo: string | null) {
     }, 1800);
   }
   return msg.id;
+}
+
+function uploadQueued(contactId: string) {
+  setTimeout(() => {
+    const queued = list(contactId).filter((m) => m.status === 'queued');
+    if (!online || queued.length === 0) return;
+    for (const m of queued) m.status = 'queued_in_dht';
+    fire('offline_bundle_published', { contactId, messageIds: queued.map((m) => m.id) });
+    fire('offline_queue_drained', { contactId, finalizedDeletes: [] });
+  }, 1500);
 }
 
 function simulateDownload(contactId: string, offerId: string, savePath: string) {
@@ -353,6 +364,9 @@ function command(cmd: string, a: Args): unknown {
 
     case 'send_text':
       return sendText(cid, a.text ?? '', a.replyTo ?? null);
+    case 'flush_offline':
+      uploadQueued(cid);
+      return null;
     case 'retry_message': {
       const msg = find(cid, a.messageId);
       if (msg && isReachable(cid)) {
@@ -510,6 +524,9 @@ function command(cmd: string, a: Args): unknown {
 
     case 'generate_otp':
       return { otp: 'apple river candle mountain silver ocean tiger violet' };
+    case 'publish_otp':
+      if (!online) throw { code: 'not_connected', message: 'not connected to the network' };
+      return null;
     case 'check_otp_words':
       return (a.words ?? []).map(() => null);
     case 'fetch_otp':
@@ -652,7 +669,6 @@ function command(cmd: string, a: Args): unknown {
     case 'send_typing_indicator':
     case 'send_read_receipts':
     case 'set_delayed_unseen':
-    case 'flush_offline':
     case 'sync_offline_now':
     case 'video_rx_channel':
     case 'video_tx_channel':
@@ -789,7 +805,11 @@ export const peer = {
 };
 
 export const app = {
-  network: (online: boolean) => fire('network_online', { online, peerCount: online ? 3 : 0 }),
+  network(next: boolean) {
+    online = next;
+    fire('network_online', { online, peerCount: online ? 3 : 0 });
+    for (const c of db.contacts) uploadQueued(c.userId);
+  },
   offlineSync: (active: boolean) => fire('offline_sync', { active }),
   notice: (level: 'minor' | 'serious', code: string) =>
     fire('notice', { level, code, params: { port: 4001 } }),

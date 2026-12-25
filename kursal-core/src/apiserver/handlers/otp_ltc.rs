@@ -11,7 +11,8 @@ use axum::{Json, body::Bytes, extract::State, http::StatusCode};
     tag = "OTP",
     responses(
         (status = 200, description = "Generated OTP", body = OtpResponse),
-        (status = 500, description = "Internal server error", body = APIError)
+        (status = 500, description = "Internal server error", body = APIError),
+        (status = 503, description = "Not connected to the network", body = APIError)
     )
 )]
 pub(crate) async fn api_otp_generate(

@@ -7,9 +7,12 @@ use crate::{
     contacts::Contact,
     first_contact::ltc::LtcState,
     identity::UserId,
-    messaging::offline::{
-        DIRECT_ACK_DEADLINE_SECS, deliver_queue_direct, expire_and_fail, list_pending_ack,
-        maybe_flush, move_to_mailbox_if_stuck, republish_pending,
+    messaging::{
+        offline::{
+            DIRECT_ACK_DEADLINE_SECS, deliver_queue_direct, expire_and_fail, list_pending_ack,
+            maybe_flush, move_to_mailbox_if_stuck, republish_pending,
+        },
+        uploads::run_uploads,
     },
     network::{
         NetworkManager,
@@ -47,6 +50,21 @@ const LTC_POINTER_REPUBLISH_SECS: u64 = 24 * 60 * 60;
 static OFFLINE_SINCE_BEFORE_RECONNECT: LazyLock<watch::Sender<u64>> =
     LazyLock::new(|| watch::Sender::new(0));
 
+static ONLINE: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+
+pub(super) fn set_online(online: bool) {
+    ONLINE.send_if_modified(|current| std::mem::replace(current, online) != online);
+}
+
+pub(super) async fn upload_loop(
+    db: SharedDatabase,
+    network: Arc<Mutex<NetworkManager>>,
+    event_tx: mpsc::Sender<AppEvent>,
+) {
+    let current_swarm = async || network.lock().await.primary.cmd_tx.clone();
+    run_uploads(db, current_swarm, event_tx, ONLINE.subscribe()).await;
+}
+
 pub(super) async fn presence_sync_loop(
     db: SharedDatabase,
     network: Arc<Mutex<NetworkManager>>,
@@ -67,9 +85,10 @@ pub(super) async fn presence_sync_loop(
             .await
             .into_iter()
             .collect();
-        let peer_kinds = crate::network::swarm::get_peer_connection_kinds(&cmd_tx).await;
         let peer_count = connected_peers.len();
         let online = peer_count > 0;
+        set_online(online);
+        let peer_kinds = crate::network::swarm::get_peer_connection_kinds(&cmd_tx).await;
         if last_state != Some((online, peer_count)) {
             last_state = Some((online, peer_count));
             event_tx
@@ -405,16 +424,15 @@ pub(super) async fn periodic_offline_poll(
                 log::warn!("[offline] expire_and_fail failed: {err}");
             }
 
-            if let Err(err) =
-                maybe_flush(&contact.user_id, &cmd_tx, db.clone(), Some(&event_tx)).await
-            {
+            if let Err(err) = maybe_flush(&contact.user_id, &cmd_tx, db.clone()).await {
                 log::warn!("[offline] periodic flush failed: {err}");
             }
 
             resend_stale_profile(&contact.user_id, db.clone(), &cmd_tx, Some(&event_tx)).await;
 
             if do_republish
-                && let Err(err) = republish_pending(&contact.user_id, &cmd_tx, db.clone()).await
+                && let Err(err) =
+                    republish_pending(&contact.user_id, &cmd_tx, db.clone(), &event_tx).await
             {
                 log::warn!("[offline] periodic republish failed: {err}");
             }

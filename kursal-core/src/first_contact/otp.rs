@@ -3,7 +3,8 @@ use crate::{
     KursalError, Result,
     contacts::Contact,
     crypto::{
-        DEVICE_ID, PreKeyBundleData, mailbox_kem_encapsulate, session_initiate,
+        DEVICE_ID, PreKeyBundleData, PreKeyBundleSecrets, mailbox_kem_encapsulate,
+        session_initiate,
         stream::{stream_decrypt, stream_encrypt},
     },
     first_contact::{
@@ -16,10 +17,11 @@ use crate::{
         dht::DHTRecord,
         kademlia::KAD_MAX_AGE,
         swarm::{
-            SwarmCommand, SwarmHandle, get_listen_addrs, is_peer_connected, routable_multiaddrs,
+            SwarmCommand, SwarmHandle, get_listen_addrs, is_peer_connected, put_in_dht,
+            routable_multiaddrs, wait_for_connection,
         },
     },
-    storage::{SharedDatabase, TABLE_SETTINGS, get_dilithium_pub, get_timestamp_secs},
+    storage::{Database, SharedDatabase, TABLE_SETTINGS, get_dilithium_pub, get_timestamp_secs},
 };
 use argon2::{Argon2, ParamsBuilder};
 use libp2p::PeerId;
@@ -34,6 +36,8 @@ use zeroize::Zeroizing;
 const SALT: &[u8; 16] = b"kursal-otp-salt1";
 const WORDS: &str = include_str!("otp_wordlist.txt");
 const ACK_TIMEOUT_SECS: u64 = 20;
+const CONNECTION_WAIT_SECS: u64 = 15;
+const PUBLISH_TIMEOUT_SECS: u64 = 45;
 const MAX_EDITS: usize = 2;
 const MAX_SUGGESTIONS: usize = 3;
 const DP_ROW: usize = 16;
@@ -110,60 +114,114 @@ impl OtpPayload {
     }
 }
 
-pub async fn build_otp_payload(
-    db: SharedDatabase,
-    swarm: &SwarmHandle,
-    enc_key: &[u8; 32],
+struct NewOtp {
     payload_id: MessageId,
-) -> Result<Vec<u8>> {
-    let bundle_data = PreKeyBundleData::build_pre_key_bundle(db.clone()).await?;
-    let prekey_id: u32 = bundle_data
-        .pre_key_id
-        .ok_or_else(|| KursalError::Crypto("OTP bundle missing one-time prekey".to_string()))?
-        .into();
-    db.raw_write(TABLE_SETTINGS, "otp_prekey_id", &prekey_id.to_be_bytes())?;
-    let bundle = bundle_data.serialize()?;
-    let peer_id = swarm.peer_id.to_base58();
-    let dilithium_pub_key = get_dilithium_pub(&db)?;
+    dht_key: [u8; 32],
+    prekey_id: u32,
+    secrets: PreKeyBundleSecrets,
+}
 
-    let payload = OtpPayload {
-        payload_id,
-        pre_key_bundle: bundle,
-        peer_id,
-        dilithium_pub_key,
-        relay_addresses: get_listen_addrs(&swarm.cmd_tx).await?,
-    };
+impl NewOtp {
+    async fn build(
+        otp: &str,
+        db: &SharedDatabase,
+        swarm: &SwarmHandle,
+    ) -> Result<(NewOtp, Vec<u8>)> {
+        let timestamp = get_timestamp_secs()?;
+        let payload_id = MessageId::new();
+        let (enc_key, dht_key) = otp_to_keys(otp)?;
+        let enc_key = Zeroizing::new(enc_key);
 
-    stream_encrypt(enc_key, &payload.serialize()?)
+        let (bundle, secrets) = PreKeyBundleData::build_unsaved_pre_key_bundle(db).await?;
+        let prekey_id = bundle
+            .pre_key_id
+            .ok_or_else(|| KursalError::Crypto("OTP bundle missing one-time prekey".to_string()))?
+            .into();
+
+        let payload = OtpPayload {
+            payload_id,
+            pre_key_bundle: bundle.serialize()?,
+            peer_id: swarm.peer_id.to_base58(),
+            dilithium_pub_key: get_dilithium_pub(db)?,
+            relay_addresses: get_listen_addrs(&swarm.cmd_tx).await?,
+        };
+        let encrypted = stream_encrypt(&enc_key, &payload.serialize()?)?;
+        let record = DHTRecord::new(dht_key.to_vec(), encrypted, timestamp, false).await?;
+
+        let new_otp = NewOtp {
+            payload_id,
+            dht_key,
+            prekey_id,
+            secrets,
+        };
+        Ok((new_otp, record.serialize()?))
+    }
+
+    fn save(&self, db: &Database) -> Result<()> {
+        let published_at = get_timestamp_secs()?;
+        let mut batch = db.batch()?;
+        self.secrets.save_into(&mut batch)?;
+        for (key, value) in [
+            ("otp_prekey_id", self.prekey_id.to_be_bytes().as_slice()),
+            ("otp_published_at", published_at.to_be_bytes().as_slice()),
+            ("otp_pending_id", self.payload_id.0.as_slice()),
+            ("otp_dht_key", self.dht_key.as_slice()),
+        ] {
+            batch.put(TABLE_SETTINGS, key, value)?;
+        }
+        batch.remove(TABLE_SETTINGS, "otp_consumed_id")?;
+        batch.commit()
+    }
+}
+
+fn pending_otp_id(db: &Database) -> Result<Option<Vec<u8>>> {
+    db.raw_read(TABLE_SETTINGS, "otp_pending_id")
 }
 
 pub async fn publish_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Result<()> {
-    let timestamp = get_timestamp_secs()?;
-    let payload_id = MessageId::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(PUBLISH_TIMEOUT_SECS);
+    let connection_wait = Duration::from_secs(CONNECTION_WAIT_SECS);
+    if !wait_for_connection(&swarm.cmd_tx, connection_wait).await {
+        return Err(KursalError::NotConnected);
+    }
 
-    let (enc_key, dht_key) = otp_to_keys(otp)?;
-    let enc_key = Zeroizing::new(enc_key);
-    let payload = build_otp_payload(db.clone(), swarm, &enc_key, payload_id).await?;
+    let earlier_id = pending_otp_id(&db)?;
+    let (new_otp, record) = NewOtp::build(otp, &db, swarm).await?;
 
-    let dht_record = DHTRecord::new(dht_key.to_vec(), payload, timestamp, false).await?;
-
-    swarm
-        .cmd_tx
-        .send(SwarmCommand::PublishDht {
-            key: dht_key.to_vec(),
-            value: dht_record.serialize()?,
-            expires: Some(KAD_MAX_AGE),
-            reply_tx: None,
-        })
+    let put = put_in_dht(&swarm.cmd_tx, new_otp.dht_key, record, KAD_MAX_AGE);
+    let stored = tokio::time::timeout_at(deadline, put)
         .await
-        .ok_kursal(KursalError::Network)?;
+        .unwrap_or(false);
 
-    db.raw_write(TABLE_SETTINGS, "otp_published_at", &timestamp.to_be_bytes())?;
-    db.raw_write(TABLE_SETTINGS, "otp_pending_id", &payload_id.0)?;
-    db.raw_write(TABLE_SETTINGS, "otp_dht_key", &dht_key)?;
-    db.raw_delete(TABLE_SETTINGS, "otp_consumed_id")?;
+    let result = if stored {
+        save_unless_replaced(&new_otp, earlier_id, &db)
+    } else {
+        Err(KursalError::Network(
+            "The code could not be published".to_string(),
+        ))
+    };
 
-    Ok(())
+    if result.is_err() {
+        let key = new_otp.dht_key.to_vec();
+        let _ = swarm.cmd_tx.send(SwarmCommand::RemoveDht { key }).await;
+    }
+    result
+}
+
+fn save_unless_replaced(
+    new_otp: &NewOtp,
+    earlier_id: Option<Vec<u8>>,
+    db: &Database,
+) -> Result<()> {
+    let current_id = pending_otp_id(db)?;
+    let newer_was_saved = current_id != earlier_id
+        && current_id.is_some_and(|id| id.as_slice() > new_otp.payload_id.0.as_slice());
+    if newer_was_saved {
+        return Err(KursalError::Network(
+            "A newer code was published".to_string(),
+        ));
+    }
+    new_otp.save(db)
 }
 
 pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Result<Contact> {

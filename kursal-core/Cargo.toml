@@ -112,6 +112,7 @@ rayon = { workspace = true }
 
 [dev-dependencies]
 dirs = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 ble-peripheral-rust = { workspace = true, optional = true }

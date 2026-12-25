@@ -46,9 +46,9 @@ export interface MessageResponse {
   contactId: string; // hex of UserId bytes
   direction: 'sent' | 'received';
   content: string;
-  // Sent-message lifecycle: sending (DR ciphertext in flight), queued (offline path
-  // confirmed, awaiting fetch), delivered (peer reachable directly), offline_delivered
-  // (peer fetched via DHT), failed (gave up).
+  // Sent-message lifecycle: sending (DR ciphertext in flight), queued (offline path, not
+  // uploaded yet), queued_in_dht (confirmed stored, awaiting fetch), delivered (peer reachable
+  // directly), offline_delivered (peer fetched via DHT), failed (gave up).
   status:
     | 'sending'
     | 'delivered'

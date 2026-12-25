@@ -1103,7 +1103,6 @@ pub async fn handle_core_command(
                         &user_id,
                         &cmd_tx,
                         db_for_flush.clone(),
-                        Some(&event_tx_for_flush),
                     )
                     .await
                     {

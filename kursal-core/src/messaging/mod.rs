@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod enums;
 pub mod offline;
+pub mod uploads;
 
 #[derive(Serialize, Deserialize)]
 pub struct StoredReaction {

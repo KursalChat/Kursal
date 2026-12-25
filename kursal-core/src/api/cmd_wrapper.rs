@@ -12,8 +12,11 @@ use crate::{
     },
     identity::{UserId, security_code},
     messaging::{
-        StoredMessage, UNREAD_BADGE_CAP, enums::MessageId, message_before, newest_message,
-        newest_received, pin_index_list, received_since_rev, unread_after,
+        StoredMessage, UNREAD_BADGE_CAP,
+        enums::MessageId,
+        message_before, newest_message, newest_received, pin_index_list, received_since_rev,
+        unread_after,
+        uploads::{UploadProgress, wake_uploads},
     },
     network::{NetworkManager, swarm::SwarmCommand},
     storage::{
@@ -308,7 +311,8 @@ pub async fn get_messages<S: StateWrapper>(
             attach_reply_previews(db, &mut rows);
 
             if let Some(contact) = contact {
-                crate::dto::apply_offline_overlay(&mut rows, &contact.offline);
+                let progress = UploadProgress::load(db, &user_id);
+                crate::dto::apply_offline_overlay(&mut rows, &contact.offline, &progress);
             }
             Ok(rows)
         })
@@ -357,7 +361,8 @@ pub async fn get_messages_after<S: StateWrapper>(
             attach_reply_previews(db, &mut rows);
 
             if let Some(contact) = contact {
-                crate::dto::apply_offline_overlay(&mut rows, &contact.offline);
+                let progress = UploadProgress::load(db, &user_id);
+                crate::dto::apply_offline_overlay(&mut rows, &contact.offline, &progress);
             }
             Ok(rows)
         })
@@ -385,7 +390,8 @@ pub async fn get_messages_around<S: StateWrapper>(
             attach_reply_previews(db, &mut rows);
 
             if let Some(contact) = contact {
-                crate::dto::apply_offline_overlay(&mut rows, &contact.offline);
+                let progress = UploadProgress::load(db, &user_id);
+                crate::dto::apply_offline_overlay(&mut rows, &contact.offline, &progress);
             }
             Ok(rows)
         })
@@ -409,7 +415,8 @@ pub async fn search_messages<S: StateWrapper>(
             let mut rows: Vec<MessageResponse> =
                 stored.into_iter().map(MessageResponse::from).collect();
             if let Some(contact) = contact {
-                crate::dto::apply_offline_overlay(&mut rows, &contact.offline);
+                let progress = UploadProgress::load(db, &user_id);
+                crate::dto::apply_offline_overlay(&mut rows, &contact.offline, &progress);
             }
             Ok(rows)
         })
@@ -618,6 +625,9 @@ pub async fn set_contact_blocked<S: StateWrapper>(
     let user_id = parse_contact_id(&contact_id)?;
 
     let contact = Contact::set_blocked(state.db(), &user_id, value)?;
+    if !value {
+        wake_uploads();
+    }
     let Ok(peer_id) = contact.peer_id.parse::<PeerId>() else {
         return Ok(());
     };

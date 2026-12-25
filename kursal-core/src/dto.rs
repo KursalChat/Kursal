@@ -241,15 +241,24 @@ impl From<StoredMessage> for MessageResponse {
 pub fn apply_offline_overlay(
     rows: &mut [MessageResponse],
     offline: &crate::messaging::offline::OfflineState,
+    progress: &crate::messaging::uploads::UploadProgress,
 ) {
+    let (stored, not_stored): (Vec<_>, Vec<_>) = offline
+        .pending_bundles
+        .iter()
+        .partition(|b| progress.is_stored(&b.tag));
     let queued: std::collections::HashSet<String> = offline
         .send_queue
         .iter()
         .filter_map(|q| q.message_id)
+        .chain(
+            not_stored
+                .iter()
+                .flat_map(|b| b.message_ids.iter().copied()),
+        )
         .map(|id| hex::encode(id.0))
         .collect();
-    let bundled: std::collections::HashSet<String> = offline
-        .pending_bundles
+    let in_mailbox: std::collections::HashSet<String> = stored
         .iter()
         .flat_map(|b| b.message_ids.iter().copied())
         .map(|id| hex::encode(id.0))
@@ -261,7 +270,7 @@ pub fn apply_offline_overlay(
         }
         if queued.contains(&row.id) {
             row.status = "queued".to_string();
-        } else if bundled.contains(&row.id) {
+        } else if in_mailbox.contains(&row.id) {
             row.status = "queued_in_dht".to_string();
         }
     }

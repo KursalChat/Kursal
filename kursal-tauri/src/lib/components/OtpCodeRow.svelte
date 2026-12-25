@@ -5,6 +5,7 @@
   import { copyText } from '#lib/utils/clipboard.js';
   import { renderQrDataUrl } from '#lib/utils/qr.js';
   import { formatClockFromSeconds } from '#lib/utils/duration.js';
+  import { parseError } from '#lib/utils/errors.js';
   import { log } from '#lib/utils/log.js';
   import { clearOtpSession, loadOtpSession, saveOtpSession } from '#lib/utils/otpSession.js';
   import { generateOtp, publishOtp } from '#lib/api/otp.js';
@@ -22,6 +23,8 @@
   let otp = $state<string | null>(null);
   let qrDataUrl = $state<string | null>(null);
   let codeStatus = $state<CodeStatus>('idle');
+  let failureCode = $state<string | null>(null);
+  let leftPage = false;
   let expiresAt = $state<number | null>(null);
   let countdown = $state(0);
   let countdownInterval: ReturnType<typeof setInterval> | null = null;
@@ -44,10 +47,16 @@
       case 'used':
         return t('addContact.connect.codeUsed');
       case 'failed':
-        return t('addContact.connect.createFailed');
+        return failureHint;
       default:
         return t('addContact.connect.rowMakeCodeHint');
     }
+  });
+
+  const failureHint = $derived.by(() => {
+    if (failureCode === 'not_connected') return t('addContact.connect.notConnected');
+    if (failureCode === 'network') return t('addContact.connect.publishFailed');
+    return t('addContact.connect.createFailed');
   });
 
   const buttonLabel = $derived.by(() => {
@@ -99,16 +108,20 @@
       const result = await generateOtp();
       await publishOtp(result.otp);
       const nextExpiresAt = Date.now() + OTP_TTL_MS;
+      saveOtpSession({ otp: result.otp, expiresAt: nextExpiresAt });
       await renderQr(buildOtpLink(result.otp));
+      // Publishing can outlast the page. The next visit restores the saved code.
+      if (leftPage) return;
       otp = result.otp;
       startCountdown(nextExpiresAt);
       codeStatus = 'ready';
-      saveOtpSession({ otp: result.otp, expiresAt: nextExpiresAt });
     } catch (e) {
       log.error('Create OTP failed:', e);
+      if (leftPage) return;
       otp = null;
       qrDataUrl = null;
       clearOtpSession();
+      failureCode = parseError(e).code;
       codeStatus = 'failed';
     }
   }
@@ -154,6 +167,7 @@
     });
 
     return () => {
+      leftPage = true;
       stopCountdown();
       unlisten();
     };

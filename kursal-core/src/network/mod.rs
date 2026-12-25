@@ -39,7 +39,7 @@ use events::{handle_bt_event, handle_internal_network_event};
 pub use loops::request_offline_sync;
 use loops::{
     ltc_pointer_loop, periodic_offline_poll, presence_dial_loop, presence_sync_loop,
-    relay_discover_loop, relay_reserve_loop,
+    relay_discover_loop, relay_reserve_loop, upload_loop,
 };
 
 pub struct NetworkManager {
@@ -190,6 +190,12 @@ pub async fn dispatch_events(
         let db = db.clone();
         let event_tx = app_event_tx.clone();
         tokio::task::spawn_local(periodic_offline_poll(db, network, event_tx));
+    }
+    {
+        let network = network.clone();
+        let db = db.clone();
+        let event_tx = app_event_tx.clone();
+        tokio::task::spawn_local(upload_loop(db, network, event_tx));
     }
     {
         let network = network.clone();

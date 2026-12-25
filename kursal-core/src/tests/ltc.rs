@@ -741,21 +741,21 @@ async fn ltc_existing_contact_does_not_burn_a_use() {
 
 #[tokio::test]
 async fn last_resort_kyber_prekey_survives_reuse() {
-    use crate::identity::generators::generate_kyber_prekey;
-    use libsignal_protocol::{IdentityKeyStore, KeyPair, KyberPreKeyStore, SignedPreKeyId};
+    use libsignal_protocol::{KeyPair, KyberPreKeyStore, SignedPreKeyId};
     use rand::{TryRngCore, rngs::OsRng};
 
     let env = TestEnv::new();
     let mut alice = make_peer(&env, "lastresort").await;
-    let identity = alice.get_identity_key_pair().await.unwrap();
     let mut rng = OsRng.unwrap_err();
 
-    let (onetime_id, _) = generate_kyber_prekey(alice.clone(), &identity, &mut rng, false)
+    let onetime_id = PreKeyBundleData::build_pre_key_bundle(alice.clone())
         .await
-        .unwrap();
-    let (lastresort_id, _) = generate_kyber_prekey(alice.clone(), &identity, &mut rng, true)
+        .unwrap()
+        .kyber_pre_key_id;
+    let lastresort_id = PreKeyBundleData::build_pre_key_bundle_noprekey(alice.clone())
         .await
-        .unwrap();
+        .unwrap()
+        .kyber_pre_key_id;
 
     let base_key = KeyPair::generate(&mut rng).public_key;
     let signed_id = SignedPreKeyId::from(1u32);
@@ -827,7 +827,7 @@ async fn ltc_response_replay_ignored() {
     assert_eq!(uses(&alice).await, 1);
 }
 
-fn fake_swarm(peer_id: PeerId, cmd_tx: mpsc::Sender<SwarmCommand>) -> SwarmHandle {
+pub(super) fn fake_swarm(peer_id: PeerId, cmd_tx: mpsc::Sender<SwarmCommand>) -> SwarmHandle {
     SwarmHandle {
         peer_id,
         cmd_tx,

@@ -19,6 +19,7 @@ use crate::{
     },
     network::{
         NetworkManager,
+        loops::set_online,
         swarm::{ConnectionKind, NetworkEvent, Reachability, SwarmCommand},
     },
     storage::SharedDatabase,
@@ -372,6 +373,7 @@ pub(super) async fn handle_internal_network_event(
 
         NetworkEvent::ConnectionEstablished { peer_id, via } => {
             log::info!("[network] connection established with {peer_id} via {via:?}");
+            set_online(true);
             let peer_id_str = peer_id.to_base58();
 
             let contact_id = Contact::find_by_peer_id(db, &peer_id_str)
@@ -441,7 +443,6 @@ pub(super) async fn handle_internal_network_event(
                         &contact_id_for_flush,
                         &cmd_tx_for_flush,
                         db_for_flush.clone(),
-                        Some(&event_tx_for_flush),
                     )
                     .await
                     {
@@ -631,12 +632,8 @@ pub(super) async fn handle_internal_network_event(
                 return;
             }
             let db_clone = db.clone();
-            let event_tx_for_ping = app_event_tx.clone();
             tokio::task::spawn_local(async move {
-                if let Err(err) =
-                    queue_offline_ping(contact_id, db_clone, &cmd_tx, Some(&event_tx_for_ping))
-                        .await
-                {
+                if let Err(err) = queue_offline_ping(contact_id, db_clone, &cmd_tx).await {
                     log::warn!("[offline] post-fail ping failed: {err}");
                 }
             });
@@ -662,7 +659,6 @@ async fn queue_offline_ping(
     contact_id: UserId,
     db: SharedDatabase,
     cmd_tx: &mpsc::Sender<SwarmCommand>,
-    event_tx: Option<&mpsc::Sender<AppEvent>>,
 ) -> Result<()> {
     let contact = Contact::load(&db, &contact_id)?
         .ok_or_else(|| KursalError::Storage("Contact not found".into()))?;
@@ -678,7 +674,6 @@ async fn queue_offline_ping(
         ciphertext,
         cmd_tx,
         db.clone(),
-        event_tx,
     )
     .await
 }

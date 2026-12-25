@@ -1,14 +1,11 @@
 use crate::MapKursalResult;
 use crate::{
     KursalError, Result,
-    storage::{
-        Database, SharedDatabase, TABLE_IDENTITY_KEYS, TABLE_SETTINGS, get_timestamp_millis,
-    },
+    storage::{Database, TABLE_IDENTITY_KEYS, TABLE_SETTINGS, get_timestamp_millis},
 };
 use libsignal_protocol::{
-    GenericSignedPreKey, IdentityKeyPair, KeyPair, KyberPreKeyId, KyberPreKeyRecord,
-    KyberPreKeyStore, PreKeyId, PreKeyRecord, PreKeyStore, SignedPreKeyId, SignedPreKeyRecord,
-    SignedPreKeyStore, Timestamp, kem,
+    GenericSignedPreKey, IdentityKeyPair, KeyPair, KyberPreKeyId, KyberPreKeyRecord, PreKeyId,
+    PreKeyRecord, SignedPreKeyId, SignedPreKeyRecord, Timestamp, kem,
 };
 use pqcrypto_dilithium::dilithium5;
 use pqcrypto_traits::sign::{PublicKey, SecretKey};
@@ -28,24 +25,15 @@ pub fn generate_identity_keypair(db: &mut Database) -> Result<()> {
     Ok(())
 }
 
-pub async fn generate_prekey(
-    mut db: SharedDatabase,
-    rng: &mut UnwrapErr<OsRng>,
-) -> Result<(PreKeyId, PreKeyRecord)> {
+pub fn generate_prekey(rng: &mut UnwrapErr<OsRng>) -> (PreKeyId, PreKeyRecord) {
     let keypair = KeyPair::generate(rng);
 
     let prekeyid = PreKeyId::from(rng.next_u32());
-    let record = PreKeyRecord::new(prekeyid, &keypair);
 
-    db.save_pre_key(prekeyid, &record)
-        .await
-        .ok_kursal(KursalError::Crypto)?;
-
-    Ok((prekeyid, record))
+    (prekeyid, PreKeyRecord::new(prekeyid, &keypair))
 }
 
-pub async fn generate_signed_prekey(
-    mut db: SharedDatabase,
+pub fn generate_signed_prekey(
     identity: &IdentityKeyPair,
     rng: &mut UnwrapErr<OsRng>,
 ) -> Result<(SignedPreKeyId, SignedPreKeyRecord)> {
@@ -66,18 +54,12 @@ pub async fn generate_signed_prekey(
         &sig,
     );
 
-    db.save_signed_pre_key(signed_prekey_id, &signed_prekey)
-        .await
-        .ok_kursal(KursalError::Crypto)?;
-
     Ok((signed_prekey_id, signed_prekey))
 }
 
-pub async fn generate_kyber_prekey(
-    mut db: SharedDatabase,
+pub fn generate_kyber_prekey(
     identity: &IdentityKeyPair,
     rng: &mut UnwrapErr<OsRng>,
-    last_resort: bool,
 ) -> Result<(KyberPreKeyId, KyberPreKeyRecord)> {
     let key_pair = kem::KeyPair::generate(kem::KeyType::Kyber1024, rng);
 
@@ -95,18 +77,6 @@ pub async fn generate_kyber_prekey(
         &key_pair,
         &sig,
     );
-
-    db.save_kyber_pre_key(kyber_prekey_id, &kyber_prekey)
-        .await
-        .ok_kursal(KursalError::Crypto)?;
-
-    if last_resort {
-        db.raw_write(
-            TABLE_SETTINGS,
-            &format!("kyber_lastresort_{}", u32::from(kyber_prekey_id)),
-            &[1u8],
-        )?;
-    }
 
     Ok((kyber_prekey_id, kyber_prekey))
 }

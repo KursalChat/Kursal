@@ -14,14 +14,12 @@ use crate::{
     messaging::{
         StoredMessage,
         enums::{MessageId, MessageStatus},
+        uploads::{UploadProgress, republish, wake_uploads},
     },
     network::{
         dht::DHTRecord,
         kademlia::KAD_LONG_MAX_AGE,
-        swarm::{
-            SwarmCommand, dht_put_was_stored, get_listen_addrs, is_peer_connected,
-            routable_multiaddrs,
-        },
+        swarm::{SwarmCommand, get_listen_addrs, is_peer_connected, routable_multiaddrs},
     },
     storage::{SharedDatabase, TABLE_PENDING_ACK, WriteBatch, get_timestamp_secs},
     sync::LockExt,
@@ -38,7 +36,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex as TokioMutex, mpsc::Sender, oneshot};
+use tokio::sync::{Mutex as TokioMutex, mpsc::Sender};
 use zeroize::{Zeroize, Zeroizing};
 
 const OFFLINE_VERSION: u8 = 1u8;
@@ -485,7 +483,6 @@ pub async fn queue_for_offline(
     dr_ct: Vec<u8>,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
-    event_tx: Option<&Sender<AppEvent>>,
 ) -> Result<()> {
     if dr_ct.len() > MAX_OFFLINE_MESSAGE_BYTES {
         return Err(KursalError::Storage(format!(
@@ -504,7 +501,7 @@ pub async fn queue_for_offline(
     }
     let mut contact = Contact::load(&db, user_id)?
         .ok_or_else(|| KursalError::Storage("Contact not found".into()))?;
-    queue_for_offline_locked(&mut contact, message_id, kind, dr_ct, cmd_tx, db, event_tx).await
+    queue_for_offline_locked(&mut contact, message_id, kind, dr_ct, cmd_tx, db).await
 }
 
 pub async fn discard_queued(
@@ -541,15 +538,8 @@ pub async fn discard_never_sent(
         return Ok(false);
     }
 
-    if contact.offline.send_queue.is_empty()
-        && let Some(tx) = event_tx
-    {
-        tx.send(AppEvent::OfflineQueueDrained {
-            contact_id: user_id.clone(),
-            finalized_deletes: take_finalized_deletes(db, user_id).await,
-        })
-        .await
-        .ok();
+    if let Some(tx) = event_tx {
+        announce_if_drained(&contact, db, tx).await;
     }
 
     Ok(true)
@@ -559,20 +549,20 @@ pub async fn maybe_flush(
     user_id: &UserId,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
-    event_tx: Option<&Sender<AppEvent>>,
 ) -> Result<()> {
     let lock = offline_lock_for(user_id);
     let _guard = lock.lock().await;
     let Some(mut contact) = Contact::load(&db, user_id)? else {
         return Ok(());
     };
-    maybe_flush_locked(&mut contact, cmd_tx, db, event_tx).await
+    maybe_flush_locked(&mut contact, cmd_tx, db).await
 }
 
 pub async fn republish_pending(
     user_id: &UserId,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
+    event_tx: &Sender<AppEvent>,
 ) -> Result<()> {
     let lock = offline_lock_for(user_id);
     let _guard = lock.lock().await;
@@ -590,74 +580,83 @@ pub async fn republish_pending(
         contact.offline.pending_bundles.len()
     );
 
-    for pending in &contact.offline.pending_bundles {
-        if let Err(err) =
-            publish_upload(user_id, pending.tag, pending.bytes.clone(), cmd_tx, &db).await
-        {
-            log::warn!(
-                "[offline] republish PublishDht failed counter={} err={err}",
-                pending.counter
-            );
-        }
+    for pending in contact.offline.pending_bundles {
+        republish(user_id, pending.tag, pending.bytes, cmd_tx, &db, event_tx);
     }
 
     Ok(())
 }
 
-async fn publish_upload(
+pub(super) async fn confirm_stored(
     user_id: &UserId,
     tag: [u8; 32],
-    bytes: Vec<u8>,
-    cmd_tx: &Sender<SwarmCommand>,
     db: &SharedDatabase,
+    event_tx: &Sender<AppEvent>,
 ) -> Result<()> {
-    let (reply_tx, reply_rx) = oneshot::channel();
-    cmd_tx
-        .send(SwarmCommand::PublishDht {
-            key: tag.to_vec(),
-            value: bytes,
-            expires: Some(KAD_LONG_MAX_AGE),
-            reply_tx: Some(reply_tx),
-        })
-        .await
-        .ok_kursal(KursalError::Network)?;
+    let lock = offline_lock_for(user_id);
+    let _guard = lock.lock().await;
+    let Some(mut contact) = Contact::load(db, user_id)? else {
+        return Ok(());
+    };
+    let uploads = &mut contact.offline.pending_bundles;
+    let Some(position) = uploads.iter().position(|b| b.tag == tag) else {
+        return Ok(());
+    };
+    let mut progress = UploadProgress::load(db, user_id);
+    if progress.is_stored(&tag) {
+        return Ok(());
+    }
 
-    let (user_id, db) = (user_id.clone(), db.clone());
-    tokio::task::spawn_local(async move {
-        if dht_put_was_stored(reply_rx).await
-            && let Err(err) = confirm_stored(&user_id, tag, &db).await
-        {
-            log::warn!("[offline] could not drop a finished upload: {err}");
-        }
-    });
+    let message_ids = uploads[position].message_ids.clone();
+    if message_ids.is_empty() && progress.is_acknowledged(&tag) {
+        uploads.remove(position);
+        contact.save_offline_if_exists(db)?;
+    } else {
+        progress.mark_stored(tag);
+    }
+    progress.save(db, user_id, &contact.offline)?;
 
+    if !message_ids.is_empty() {
+        event_tx
+            .send(AppEvent::OfflineBundlePublished {
+                contact_id: user_id.clone(),
+                message_ids,
+            })
+            .await
+            .ok();
+    }
+    announce_if_drained(&contact, db, event_tx).await;
     Ok(())
 }
 
-async fn confirm_stored(user_id: &UserId, tag: [u8; 32], db: &SharedDatabase) -> Result<()> {
-    if completes_upload(&tag, UploadStep::Stored) {
-        update_offline(db, user_id, |o| {
-            o.pending_bundles
-                .retain(|b| b.tag != tag || !b.message_ids.is_empty());
-            Ok(())
-        })
-        .await?;
+async fn announce_if_drained(contact: &Contact, db: &SharedDatabase, event_tx: &Sender<AppEvent>) {
+    let progress = UploadProgress::load(db, &contact.user_id);
+    let uploads = &contact.offline.pending_bundles;
+    if !contact.offline.send_queue.is_empty() || !uploads.iter().all(|b| progress.is_stored(&b.tag))
+    {
+        return;
     }
-    Ok(())
+
+    event_tx
+        .send(AppEvent::OfflineQueueDrained {
+            contact_id: contact.user_id.clone(),
+            finalized_deletes: take_finalized_deletes(db, &contact.user_id),
+        })
+        .await
+        .ok();
 }
 
 pub async fn flush_now(
     user_id: &UserId,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
-    event_tx: Option<&Sender<AppEvent>>,
 ) -> Result<()> {
     let lock = offline_lock_for(user_id);
     let _guard = lock.lock().await;
     let Some(mut contact) = Contact::load(&db, user_id)? else {
         return Ok(());
     };
-    flush_now_locked(&mut contact, cmd_tx, db, event_tx).await
+    flush_now_locked(&mut contact, cmd_tx, db).await
 }
 
 async fn deliver_pending_bundles_direct(
@@ -764,7 +763,7 @@ pub async fn deliver_queue_direct(
         return Ok(0);
     }
 
-    let (sent, drained, drained_ids) = {
+    let (sent, drained_ids) = {
         let lock = offline_lock_for(user_id);
         let _guard = lock.lock().await;
 
@@ -814,8 +813,7 @@ pub async fn deliver_queue_direct(
             .drain(..sent)
             .filter_map(|entry| entry.message_id)
             .collect();
-        let drained = contact.offline.send_queue.is_empty();
-        if drained {
+        if contact.offline.send_queue.is_empty() {
             contact.offline.queue_first_at = None;
         }
         contact.save_offline_if_exists(&db)?;
@@ -824,7 +822,11 @@ pub async fn deliver_queue_direct(
             "[offline] direct drain contact={contact_dbg} delivered={sent}/{queued} peer={peer_id}"
         );
 
-        (sent, drained, drained_ids)
+        if let Some(tx) = event_tx {
+            announce_if_drained(&contact, &db, tx).await;
+        }
+
+        (sent, drained_ids)
     };
 
     if !drained_ids.is_empty() {
@@ -842,19 +844,10 @@ pub async fn deliver_queue_direct(
         }
     }
 
-    if drained && let Some(tx) = event_tx {
-        tx.send(AppEvent::OfflineQueueDrained {
-            contact_id: user_id.clone(),
-            finalized_deletes: take_finalized_deletes(&db, user_id).await,
-        })
-        .await
-        .ok();
-    }
-
     Ok(sent)
 }
 
-async fn take_finalized_deletes(db: &SharedDatabase, user_id: &UserId) -> Vec<MessageId> {
+fn take_finalized_deletes(db: &SharedDatabase, user_id: &UserId) -> Vec<MessageId> {
     let contact_hex = hex::encode(user_id.0);
     let cleared =
         crate::storage::conversation::clear_pending_sync_for(db, &contact_hex).unwrap_or_default();
@@ -867,26 +860,11 @@ async fn take_finalized_deletes(db: &SharedDatabase, user_id: &UserId) -> Vec<Me
         .collect()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum UploadStep {
-    Stored,
-    Acknowledged,
-}
-
-static HALF_DONE_UPLOADS: LazyLock<StdMutex<HashMap<[u8; 32], UploadStep>>> =
-    LazyLock::new(|| StdMutex::new(HashMap::new()));
-
-fn completes_upload(tag: &[u8; 32], step: UploadStep) -> bool {
-    let mut half_done = HALF_DONE_UPLOADS.lock_recover();
-    if half_done.get(tag).is_some_and(|earlier| *earlier != step) {
-        half_done.remove(tag);
-        return true;
-    }
-    half_done.insert(*tag, step);
-    false
-}
-
-pub fn drop_acked_bundles(state: &mut OfflineState, message_id: &MessageId) -> bool {
+pub fn drop_acked_bundles(
+    state: &mut OfflineState,
+    progress: &mut UploadProgress,
+    message_id: &MessageId,
+) -> bool {
     let mut touched = false;
     state.pending_bundles.retain_mut(|b| {
         if !b.message_ids.iter().any(|id| id == message_id) {
@@ -894,7 +872,14 @@ pub fn drop_acked_bundles(state: &mut OfflineState, message_id: &MessageId) -> b
         }
         touched = true;
         b.message_ids.retain(|id| id != message_id);
-        !(b.message_ids.is_empty() && completes_upload(&b.tag, UploadStep::Acknowledged))
+        if !b.message_ids.is_empty() {
+            return true;
+        }
+        if progress.is_stored(&b.tag) {
+            return false;
+        }
+        progress.mark_acknowledged(b.tag);
+        true
     });
     touched
 }
@@ -905,12 +890,17 @@ pub async fn ack_delivered(
     db: &SharedDatabase,
 ) -> Result<bool> {
     clear_pending_direct_retry(message_id);
-    let msg_id = *message_id;
-    Ok(
-        update_offline(db, user_id, move |o| Ok(drop_acked_bundles(o, &msg_id)))
-            .await?
-            .unwrap_or(false),
-    )
+    let touched = update_offline(db, user_id, |o| {
+        let mut progress = UploadProgress::load(db, user_id);
+        let touched = drop_acked_bundles(o, &mut progress, message_id);
+        if touched {
+            progress.save(db, user_id, o)?;
+        }
+        Ok(touched)
+    })
+    .await?;
+
+    Ok(touched.unwrap_or(false))
 }
 
 pub const DIRECT_ACK_DEADLINE_SECS: u64 = 20;
@@ -1023,7 +1013,6 @@ pub async fn move_to_mailbox_if_stuck(
         ciphertext,
         cmd_tx,
         db.clone(),
-        event_tx,
     )
     .await?;
     clear_pending_ack(&db, user_id, message_id).await?;
@@ -1080,12 +1069,12 @@ pub async fn expire_and_fail(
         o.pending_bundles.retain(|b| {
             if now.saturating_sub(b.created_at) >= KAD_LONG_MAX_AGE {
                 ids.extend(b.message_ids.iter().copied());
-                HALF_DONE_UPLOADS.lock_recover().remove(&b.tag);
                 false
             } else {
                 true
             }
         });
+        UploadProgress::forget_dropped(db, user_id, o)?;
         Ok(ids)
     })
     .await?
@@ -1129,7 +1118,6 @@ async fn queue_for_offline_locked(
     dr_ct: Vec<u8>,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
-    event_tx: Option<&Sender<AppEvent>>,
 ) -> Result<()> {
     let was_empty = contact.offline.send_queue.is_empty();
     if was_empty {
@@ -1149,7 +1137,7 @@ async fn queue_for_offline_locked(
     contact.save_offline_if_exists(&db)?;
     mark_never_sent(&contact.user_id, message_id, kind, &dr_ct);
 
-    maybe_flush_locked(contact, cmd_tx, db.clone(), event_tx).await?;
+    maybe_flush_locked(contact, cmd_tx, db.clone()).await?;
 
     contact.save_offline_if_exists(&db)?;
 
@@ -1159,23 +1147,13 @@ async fn queue_for_offline_locked(
             OFFLINE_FLUSH_AGE_SECS + 1,
             hex::encode(contact.user_id.0)
         );
-        schedule_delayed_flush(
-            contact.user_id.clone(),
-            cmd_tx.clone(),
-            db.clone(),
-            event_tx.cloned(),
-        );
+        schedule_delayed_flush(contact.user_id.clone(), cmd_tx.clone(), db.clone());
     }
 
     Ok(())
 }
 
-fn schedule_delayed_flush(
-    user_id: UserId,
-    cmd_tx: Sender<SwarmCommand>,
-    db: SharedDatabase,
-    event_tx: Option<Sender<AppEvent>>,
-) {
+fn schedule_delayed_flush(user_id: UserId, cmd_tx: Sender<SwarmCommand>, db: SharedDatabase) {
     if !try_set_flush_scheduled(&user_id) {
         log::debug!(
             "[offline] delayed flush already scheduled for contact={}",
@@ -1190,7 +1168,7 @@ fn schedule_delayed_flush(
             "[offline] delayed flush firing for contact={}",
             hex::encode(user_id.0)
         );
-        if let Err(err) = flush_now(&user_id, &cmd_tx, db.clone(), event_tx.as_ref()).await {
+        if let Err(err) = flush_now(&user_id, &cmd_tx, db.clone()).await {
             log::warn!("[offline] delayed flush failed: {err}");
         }
     });
@@ -1200,7 +1178,6 @@ async fn maybe_flush_locked(
     contact: &mut Contact,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
-    event_tx: Option<&Sender<AppEvent>>,
 ) -> Result<()> {
     let now = get_timestamp_secs()?;
     let q = &contact.offline.send_queue;
@@ -1222,7 +1199,7 @@ async fn maybe_flush_locked(
     );
 
     if should_flush {
-        flush_now_locked(contact, cmd_tx, db, event_tx).await?;
+        flush_now_locked(contact, cmd_tx, db).await?;
     }
 
     Ok(())
@@ -1232,7 +1209,6 @@ async fn flush_now_locked(
     contact: &mut Contact,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
-    event_tx: Option<&Sender<AppEvent>>,
 ) -> Result<()> {
     let now = get_timestamp_secs()?;
     let contact_dbg = hex::encode(contact.user_id.0);
@@ -1244,8 +1220,6 @@ async fn flush_now_locked(
         return Ok(());
     }
 
-    let mut new_bundle_message_ids: Vec<MessageId> = Vec::new();
-    let mut new_bundle: Option<(u64, [u8; 32], Vec<u8>)> = None;
     if !contact.offline.send_queue.is_empty() {
         let counter_to_use = contact.offline.send_counter;
         let queue_len = contact.offline.send_queue.len();
@@ -1255,7 +1229,7 @@ async fn flush_now_locked(
             .iter()
             .map(|q| q.ciphertext.clone())
             .collect();
-        new_bundle_message_ids = contact
+        let message_ids: Vec<MessageId> = contact
             .offline
             .send_queue
             .iter()
@@ -1296,7 +1270,6 @@ async fn flush_now_locked(
             pow_start.elapsed()
         );
         let serialized_record = dht_record.serialize()?;
-        new_bundle = Some((counter_to_use, tag, serialized_record.clone()));
 
         forget_all_never_sent(&contact.user_id);
         contact.offline.send_queue.clear();
@@ -1309,42 +1282,10 @@ async fn flush_now_locked(
             bytes: serialized_record,
             created_at: now,
             tag,
-            message_ids: new_bundle_message_ids.clone(),
+            message_ids,
         });
         contact.save_offline_if_exists(&db)?;
-    }
-
-    let published = new_bundle.is_some();
-    if let Some((counter, tag, bytes)) = new_bundle {
-        log::info!(
-            "[offline] flush contact={contact_dbg} -> PublishDht counter={} key={} value_bytes={}",
-            counter,
-            hex::encode(&tag[..8]),
-            bytes.len()
-        );
-        if let Err(err) = publish_upload(&contact.user_id, tag, bytes, cmd_tx, &db).await {
-            log::warn!("[offline] PublishDht channel send failed counter={counter} err={err}");
-        }
-    }
-
-    if !new_bundle_message_ids.is_empty()
-        && let Some(tx) = event_tx
-    {
-        let _ = tx
-            .send(AppEvent::OfflineBundlePublished {
-                contact_id: contact.user_id.clone(),
-                message_ids: new_bundle_message_ids,
-            })
-            .await;
-    }
-
-    if published && let Some(tx) = event_tx {
-        let _ = tx
-            .send(AppEvent::OfflineQueueDrained {
-                contact_id: contact.user_id.clone(),
-                finalized_deletes: take_finalized_deletes(&db, &contact.user_id).await,
-            })
-            .await;
+        wake_uploads();
     }
 
     Ok(())

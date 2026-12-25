@@ -243,7 +243,6 @@ pub async fn send_message_tracked(
             ciphertext.clone(),
             cmd_tx,
             db.clone(),
-            app_event_tx,
         )
         .await
         {

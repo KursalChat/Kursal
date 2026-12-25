@@ -1,6 +1,7 @@
 <script lang="ts">
   import { CloudUpload, CloudOff } from '@lucide/svelte';
   import Spinner from '#lib/components/Spinner.svelte';
+  import { networkState } from '#lib/state/network.svelte.js';
   import { t } from '#lib/i18n/index.js';
 
   interface Props {
@@ -15,17 +16,27 @@
   const total = $derived(pendingUpload + inMailbox);
 
   const mixed = $derived(pendingUpload > 0 && inMailbox > 0);
+
+  const offline = $derived(networkState.initialized && !networkState.online);
+
+  const waitingLabel = $derived(
+    offline ? t('chat.offlineQueue.waitingOnline') : t('chat.offlineQueue.pendingUpload')
+  );
+
+  const waitingTitle = $derived(
+    offline ? t('chat.offlineQueue.waitingOnlineTitle') : t('chat.offlineQueue.pendingUploadTitle')
+  );
 </script>
 
 {#if total > 0}
-  {#if flushing}
+  {#if flushing && !offline}
     <div class="queue-bar busy">
       <span class="icon"><Spinner size={14} color="currentColor" /></span>
       <span class="count">{total}</span>
       <span class="label">{t('chat.offlineQueue.uploading')}</span>
     </div>
   {:else if pendingUpload > 0}
-    <div class="queue-bar pending" title={t('chat.offlineQueue.pendingUploadTitle')}>
+    <div class="queue-bar pending" title={waitingTitle}>
       <span class="icon"><CloudUpload size={16} /></span>
       {#if mixed}
         <span class="label">
@@ -33,7 +44,7 @@
         </span>
       {:else}
         <span class="count">{pendingUpload}</span>
-        <span class="label">{t('chat.offlineQueue.pendingUpload')}</span>
+        <span class="label">{waitingLabel}</span>
       {/if}
     </div>
   {:else}

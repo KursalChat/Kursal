@@ -53,8 +53,8 @@ export class ChatData {
       : []
   );
 
-  // The two offline stages stay apart: 'queued' is still local, waiting for the
-  // batch window, 'queued_in_dht' is already published to the mailbox.
+  // The two offline stages stay apart: 'queued' is still only on this device,
+  // 'queued_in_dht' is confirmed to be in the mailbox.
   #tally = $derived.by(() => {
     let pendingUpload = 0;
     let inMailbox = 0;

@@ -71,7 +71,7 @@ export function registerCoreListeners(hooks: CoreListenerHooks): () => void {
     networkState.set(p.online, p.peerCount);
   });
 
-  // The DHT put for these messages has already been dispatched.
+  // The network confirmed that it stored these messages.
   on('offline_bundle_published', (p) => {
     messagesState.markBundlePublished(p.contactId, p.messageIds);
   });

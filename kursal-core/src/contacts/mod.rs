@@ -2,7 +2,7 @@ use crate::{
     KursalError, Result,
     crypto::DEVICE_ID,
     identity::UserId,
-    messaging::offline::OfflineState,
+    messaging::{offline::OfflineState, uploads::UploadProgress},
     storage::{Database, TABLE_CONTACTS, TABLE_FILES, TABLE_MESSAGES, TABLE_SESSIONS},
     sync::RwLockExt,
 };
@@ -97,6 +97,12 @@ pub struct ContactRoute {
     pub known_addresses: Vec<String>,
 }
 
+pub struct PendingUpload {
+    pub user_id: UserId,
+    pub tag: [u8; 32],
+    pub created_at: u64,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Contact {
     pub user_id: UserId,
@@ -135,6 +141,7 @@ impl Contact {
         let roster = roster(db)?;
         let mut roster = roster.write_recover();
         roster.check_peer_claim(&self.user_id, &self.peer_id)?;
+        UploadProgress::forget_dropped(db, &self.user_id, &self.offline)?;
         self.write_row(db)?;
         roster.insert(self.clone());
 
@@ -222,6 +229,37 @@ impl Contact {
             .collect())
     }
 
+    pub fn pending_uploads(db: &Database) -> Result<Vec<PendingUpload>> {
+        Ok(roster(db)?
+            .read_recover()
+            .by_user
+            .values()
+            .filter(|c| !c.blocked)
+            .flat_map(|c| {
+                c.offline.pending_bundles.iter().map(|b| PendingUpload {
+                    user_id: c.user_id.clone(),
+                    tag: b.tag,
+                    created_at: b.created_at,
+                })
+            })
+            .collect())
+    }
+
+    pub fn upload_bytes(
+        db: &Database,
+        user_id: &UserId,
+        tag: &[u8; 32],
+    ) -> Result<Option<Vec<u8>>> {
+        let roster = roster(db)?;
+        let roster = roster.read_recover();
+
+        Ok(roster
+            .by_user
+            .get(user_id)
+            .and_then(|c| c.offline.pending_bundles.iter().find(|b| b.tag == *tag))
+            .map(|b| b.bytes.clone()))
+    }
+
     pub fn find_by_peer_id(db: &Database, peer_id: &str) -> Result<Option<Self>> {
         let roster = roster(db)?;
         let roster = roster.read_recover();
@@ -260,6 +298,7 @@ impl Contact {
         db.raw_delete(TABLE_SESSIONS, &address.to_string())?;
         crate::storage::delete_contact_meta(db, &contact_id)?;
         crate::storage::conversation::delete_for_contact(db, &contact_id)?;
+        UploadProgress::delete(db, user_id)?;
         crate::storage::avatars::delete_for_user(user_id)?;
 
         Ok(())

@@ -48,6 +48,7 @@ impl From<KursalError> for CommandError {
             KursalError::InsufficientSpace { .. } => "insufficient_space",
             KursalError::UnstrippableImage => "unstrippable_image",
             KursalError::FileOfferNotFound => "file_offer_not_found",
+            KursalError::NotConnected => "not_connected",
         };
         Self::new(code, e.to_string())
     }

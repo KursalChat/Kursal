@@ -1,22 +1,30 @@
 use crate::crypto::stream::stream_decrypt;
 use crate::first_contact::ContactResponse;
 use crate::messaging::enums::MessageId;
-use crate::storage::{get_dilithium_pub, get_timestamp_secs};
-use crate::tests::TestEnv;
+use crate::network::swarm::SwarmCommand;
+use crate::storage::{
+    TABLE_KYBER_PRE_KEYS, TABLE_PRE_KEYS, TABLE_SIGNED_PRE_KEYS, get_dilithium_pub,
+    get_timestamp_secs,
+};
+use crate::tests::{TestEnv, ltc::fake_swarm};
 use crate::{
+    KursalError,
     crypto::{
         PreKeyBundleData,
         messages::{message_receive, message_send},
         session_initiate,
     },
-    first_contact::{handle_fc_response, otp::otp_to_keys},
+    first_contact::{
+        handle_fc_response,
+        otp::{otp_to_keys, publish_otp},
+    },
     identity::generators::{generate_dilithium_keypair, generate_identity_keypair},
     storage::{Database, SharedDatabase, TABLE_SETTINGS},
 };
 use libp2p::PeerId;
 use libsignal_protocol::{DeviceId, IdentityKeyStore, KeyPair, ProtocolAddress};
 use rand::TryRngCore;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 async fn make_peer(env: &TestEnv, name: &str) -> SharedDatabase {
     let mut db = Database::open(&env.db_path(name), [0u8; 32]).unwrap();
@@ -378,4 +386,66 @@ async fn otp_replayed_response_is_refused_as_already_used() {
         refusal,
         Some(crate::first_contact::FcRejectReason::AlreadyUsed)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_code_leaves_nothing_behind_and_keeps_the_earlier_one() {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, "otp_unpublished").await;
+    let (peers, stores) = (watch::Sender::new(1), watch::Sender::new(true));
+    let (peers_now, stores_now) = (peers.subscribe(), stores.subscribe());
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+    tokio::spawn(async move {
+        while let Some(cmd) = cmd_rx.recv().await {
+            match cmd {
+                SwarmCommand::GetConnectedPeerCount { reply_tx } => {
+                    let _ = reply_tx.send(*peers_now.borrow());
+                }
+                SwarmCommand::GetListenAddresses { reply_tx } => {
+                    let _ = reply_tx.send(vec![]);
+                }
+                SwarmCommand::PublishDht {
+                    reply_tx: Some(reply_tx),
+                    ..
+                } => {
+                    let _ = reply_tx.send(*stores_now.borrow());
+                }
+                _ => {}
+            }
+        }
+    });
+    let swarm = fake_swarm(PeerId::random(), cmd_tx);
+    let publish = async |words| publish_otp(words, alice.clone(), &swarm).await;
+    let saved_rows = || {
+        [
+            TABLE_SETTINGS,
+            TABLE_PRE_KEYS,
+            TABLE_SIGNED_PRE_KEYS,
+            TABLE_KYBER_PRE_KEYS,
+        ]
+        .map(|table| alice.raw_readall(table).unwrap())
+    };
+
+    publish("first code").await.unwrap();
+    let after_first = saved_rows();
+    let keys_per_table = after_first[1..].iter().map(Vec::len);
+    assert_eq!(keys_per_table.collect::<Vec<_>>(), [1, 1, 1]);
+    assert!(
+        after_first[0]
+            .iter()
+            .any(|(key, _)| key == "otp_pending_id")
+    );
+
+    stores.send_replace(false);
+    let not_stored = publish("second code").await;
+    assert!(matches!(not_stored, Err(KursalError::Network(_))));
+    assert!(saved_rows() == after_first);
+
+    peers.send_replace(0);
+    let start = tokio::time::Instant::now();
+    let offline = publish("third code").await;
+    assert!(matches!(offline, Err(KursalError::NotConnected)));
+    assert_eq!(start.elapsed().as_secs(), 15);
+    assert!(saved_rows() == after_first);
 }

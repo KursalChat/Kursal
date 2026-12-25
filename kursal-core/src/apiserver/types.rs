@@ -40,6 +40,7 @@ impl From<KursalError> for APIError {
             KursalError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
                 StatusCode::BAD_REQUEST
             }
+            KursalError::NotConnected => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
 

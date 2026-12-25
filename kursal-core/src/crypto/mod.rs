@@ -7,13 +7,16 @@ use crate::MapKursalResult;
 use crate::{
     KursalError, Result,
     identity::generators::{generate_kyber_prekey, generate_prekey, generate_signed_prekey},
-    storage::{SharedDatabase, get_local_address},
+    storage::{
+        SharedDatabase, TABLE_KYBER_PRE_KEYS, TABLE_PRE_KEYS, TABLE_SETTINGS,
+        TABLE_SIGNED_PRE_KEYS, WriteBatch, get_local_address,
+    },
 };
 use hkdf::Hkdf;
 use libsignal_protocol::{
-    DeviceId, GenericSignedPreKey, IdentityKey, IdentityKeyStore, KyberPreKeyId, PreKeyBundle,
-    PreKeyId, ProtocolAddress, PublicKey as SignalPublicKey, SignedPreKeyId, kem,
-    process_prekey_bundle,
+    DeviceId, GenericSignedPreKey, IdentityKey, IdentityKeyStore, KyberPreKeyId, KyberPreKeyRecord,
+    PreKeyBundle, PreKeyId, PreKeyRecord, ProtocolAddress, PublicKey as SignalPublicKey,
+    SignedPreKeyId, SignedPreKeyRecord, kem, process_prekey_bundle,
 };
 use rand::{TryRngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
@@ -101,11 +104,10 @@ impl PreKeyBundleData {
         })
     }
 
-    async fn builder_build_pre_key_bundle(
-        db: SharedDatabase,
+    async fn new_pre_key_bundle(
+        db: &SharedDatabase,
         with_prekey: bool,
-        last_resort_kyber: bool,
-    ) -> Result<PreKeyBundleData> {
+    ) -> Result<(PreKeyBundleData, PreKeyBundleSecrets)> {
         let registration_id = db
             .get_local_registration_id()
             .await
@@ -113,17 +115,11 @@ impl PreKeyBundleData {
 
         let mut rng = OsRng.unwrap_err();
 
-        let (prekey_id, prekey) = {
-            if with_prekey {
-                let (prekey_id, prekey_record) = generate_prekey(db.clone(), &mut rng).await?;
-
-                let prekey_public = prekey_record.public_key().ok_kursal(KursalError::Storage)?;
-
-                (Some(prekey_id), Some(prekey_public))
-            } else {
-                (None, None)
-            }
-        };
+        let prekey = with_prekey.then(|| generate_prekey(&mut rng));
+        let prekey_public = prekey
+            .as_ref()
+            .map(|(_, record)| record.public_key().ok_kursal(KursalError::Storage))
+            .transpose()?;
 
         let identity_keypair = db
             .get_identity_key_pair()
@@ -131,16 +127,14 @@ impl PreKeyBundleData {
             .ok_kursal(KursalError::Storage)?;
 
         let (signed_prekey_id, signed_prekey) =
-            generate_signed_prekey(db.clone(), &identity_keypair, &mut rng).await?;
+            generate_signed_prekey(&identity_keypair, &mut rng)?;
 
-        let (kyber_prekey_id, kyber_prekey) =
-            generate_kyber_prekey(db.clone(), &identity_keypair, &mut rng, last_resort_kyber)
-                .await?;
+        let (kyber_prekey_id, kyber_prekey) = generate_kyber_prekey(&identity_keypair, &mut rng)?;
 
-        Ok(PreKeyBundleData {
+        let bundle = PreKeyBundleData {
             registration_id,
-            pre_key_id: prekey_id,
-            pre_key_public: prekey,
+            pre_key_id: prekey.as_ref().map(|(id, _)| *id),
+            pre_key_public: prekey_public,
             signed_pre_key_id: signed_prekey_id,
             signed_pre_key_public: signed_prekey.public_key().ok_kursal(KursalError::Storage)?,
             signed_pre_key_signature: signed_prekey.signature().ok_kursal(KursalError::Storage)?,
@@ -148,15 +142,71 @@ impl PreKeyBundleData {
             kyber_pre_key_id: kyber_prekey_id,
             kyber_pre_key_public: kyber_prekey.public_key().ok_kursal(KursalError::Storage)?,
             kyber_pre_key_signature: kyber_prekey.signature().ok_kursal(KursalError::Storage)?,
-        })
+        };
+        let secrets = PreKeyBundleSecrets {
+            prekey: prekey.map(|(_, record)| record),
+            signed_prekey,
+            kyber_prekey,
+        };
+
+        Ok((bundle, secrets))
+    }
+
+    pub async fn build_unsaved_pre_key_bundle(
+        db: &SharedDatabase,
+    ) -> Result<(PreKeyBundleData, PreKeyBundleSecrets)> {
+        PreKeyBundleData::new_pre_key_bundle(db, true).await
     }
 
     pub async fn build_pre_key_bundle(db: SharedDatabase) -> Result<PreKeyBundleData> {
-        PreKeyBundleData::builder_build_pre_key_bundle(db, true, false).await
+        let (bundle, secrets) = PreKeyBundleData::build_unsaved_pre_key_bundle(&db).await?;
+        let mut batch = db.batch()?;
+        secrets.save_into(&mut batch)?;
+        batch.commit()?;
+
+        Ok(bundle)
     }
 
     pub async fn build_pre_key_bundle_noprekey(db: SharedDatabase) -> Result<PreKeyBundleData> {
-        PreKeyBundleData::builder_build_pre_key_bundle(db, false, true).await
+        let (bundle, secrets) = PreKeyBundleData::new_pre_key_bundle(&db, false).await?;
+        let mut batch = db.batch()?;
+        secrets.save_into(&mut batch)?;
+        batch.put(
+            TABLE_SETTINGS,
+            &format!("kyber_lastresort_{}", u32::from(bundle.kyber_pre_key_id)),
+            &[1u8],
+        )?;
+        batch.commit()?;
+
+        Ok(bundle)
+    }
+}
+
+pub struct PreKeyBundleSecrets {
+    prekey: Option<PreKeyRecord>,
+    signed_prekey: SignedPreKeyRecord,
+    kyber_prekey: KyberPreKeyRecord,
+}
+
+impl PreKeyBundleSecrets {
+    pub(crate) fn save_into(&self, batch: &mut WriteBatch<'_>) -> Result<()> {
+        if let Some(prekey) = &self.prekey {
+            batch.put(
+                TABLE_PRE_KEYS,
+                &format!("prekey_{}", u32::from(prekey.id()?)),
+                &Zeroizing::new(prekey.serialize()?),
+            )?;
+        }
+        batch.put(
+            TABLE_SIGNED_PRE_KEYS,
+            &format!("signed_prekey_{}", u32::from(self.signed_prekey.id()?)),
+            &Zeroizing::new(self.signed_prekey.serialize()?),
+        )?;
+        batch.put(
+            TABLE_KYBER_PRE_KEYS,
+            &format!("kyber_prekey_{}", u32::from(self.kyber_prekey.id()?)),
+            &Zeroizing::new(self.kyber_prekey.serialize()?),
+        )
     }
 }
 

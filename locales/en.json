@@ -398,6 +398,8 @@
       "readyHint": "Let them scan this, or send it over. It works once.",
       "creatingHint": "Hashing it and publishing it to the network…",
       "createFailed": "Could not create your code.",
+      "notConnected": "You're not connected right now. Check your internet and try again.",
+      "publishFailed": "Your code couldn't be published. Try again in a moment.",
       "expiresIn": "Expires in {time}",
       "codeExpired": "That code expired.",
       "codeUsed": "Someone used that code. Each one works once.",
@@ -744,8 +746,10 @@
     "offlineQueue": {
       "uploading": "Uploading…",
       "pendingUpload": "Uploading shortly",
-      "pendingUploadTitle": "Uploads automatically a few seconds after you stop typing",
-      "mixed": "{uploading} uploading · {stored} stored",
+      "pendingUploadTitle": "Not uploaded yet. Keep Kursal open until it's done.",
+      "waitingOnline": "Uploads once you're online",
+      "waitingOnlineTitle": "Not uploaded yet. Kursal has to be open when you're back online.",
+      "mixed": "{uploading} waiting · {stored} stored",
       "stored": "Stored for {name}",
       "storedTitle": "Uploaded and waiting in {name}'s mailbox. They arrive the next time {name} is online — you don't need to stay connected.",
       "retryError": "Couldn't upload the offline bundle. It will retry automatically."

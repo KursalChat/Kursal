@@ -1,4 +1,6 @@
-use crate::api::{PollTrigger, announce_mailbox_position, handle_incoming, poll_contact_offline};
+use crate::api::{
+    AppEvent, PollTrigger, announce_mailbox_position, handle_incoming, poll_contact_offline,
+};
 use crate::contacts::Contact;
 use crate::crypto::{
     DEVICE_ID, PreKeyBundleData, messages::message_send, offline_at, offline_next_chain,
@@ -8,15 +10,19 @@ use crate::dto::{MessageResponse, apply_offline_overlay};
 use crate::first_contact::WireMessage;
 use crate::identity::{UserId, init_transport};
 use crate::messaging::StoredMessage;
-use crate::messaging::enums::{Direction, KursalMessage, MessageId, MessageStatus, TextMessage};
+use crate::messaging::enums::{
+    Direction, KursalMessage, MessageDelete, MessageId, MessageStatus, TextMessage,
+};
 use crate::messaging::offline::{
     MAX_CATCH_UP_SLOTS, MAX_SKIPPED_KEYS, OfflineState, PendingBundle, QueueKind, QueuedDr,
     ack_delivered, catch_up_recv, clear_pending_ack, drop_acked_bundles, flush_now,
     list_pending_ack, queue_for_offline, recv_keys_at, republish_pending, update_offline,
     write_pending_ack,
 };
+use crate::messaging::uploads::{UploadProgress, run_uploads};
 use crate::network::swarm::{SwarmCommand, is_peer_connected};
-use crate::storage::{SharedDatabase, get_local_user_id, get_timestamp_secs};
+use crate::storage::conversation::{list_pending_sync, set_pending_sync};
+use crate::storage::{SharedDatabase, TABLE_CONVERSATION, get_local_user_id, get_timestamp_secs};
 use crate::tests::TestEnv;
 use libp2p::PeerId;
 use libsignal_protocol::ProtocolAddress;
@@ -25,6 +31,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 fn text_stored(id: MessageId, dir: Direction, status: MessageStatus, ts: u64) -> StoredMessage {
     StoredMessage {
@@ -95,13 +103,15 @@ fn dto_timestamp_is_sent_received_is_stored() {
 #[test]
 fn overlay_maps_queue_and_bundle_and_leaves_others() {
     let queued_id = MessageId::new();
-    let bundled_id = MessageId::new();
+    let stored_id = MessageId::new();
+    let not_stored_id = MessageId::new();
     let plain_id = MessageId::new();
 
     let mut rows: Vec<MessageResponse> = vec![
         text_stored(queued_id, Direction::Sent, MessageStatus::Sending, 1).into(),
-        text_stored(bundled_id, Direction::Sent, MessageStatus::Sending, 2).into(),
-        text_stored(plain_id, Direction::Sent, MessageStatus::Sending, 3).into(),
+        text_stored(stored_id, Direction::Sent, MessageStatus::Sending, 2).into(),
+        text_stored(not_stored_id, Direction::Sent, MessageStatus::Sending, 3).into(),
+        text_stored(plain_id, Direction::Sent, MessageStatus::Sending, 4).into(),
     ];
 
     let mut offline = OfflineState::default();
@@ -109,19 +119,24 @@ fn overlay_maps_queue_and_bundle_and_leaves_others() {
         message_id: Some(queued_id),
         ciphertext: vec![],
     });
-    offline.pending_bundles.push(PendingBundle {
-        counter: 0,
-        bytes: vec![],
-        created_at: 0,
-        tag: [0u8; 32],
-        message_ids: vec![bundled_id],
-    });
+    for (tag, id) in [([1u8; 32], stored_id), ([2u8; 32], not_stored_id)] {
+        offline.pending_bundles.push(PendingBundle {
+            counter: 0,
+            bytes: vec![],
+            created_at: 0,
+            tag,
+            message_ids: vec![id],
+        });
+    }
+    let mut progress = UploadProgress::default();
+    progress.mark_stored([1u8; 32]);
 
-    apply_offline_overlay(&mut rows, &offline);
+    apply_offline_overlay(&mut rows, &offline, &progress);
 
     assert_eq!(rows[0].status, "queued");
     assert_eq!(rows[1].status, "queued_in_dht");
-    assert_eq!(rows[2].status, "sending");
+    assert_eq!(rows[2].status, "queued");
+    assert_eq!(rows[3].status, "sending");
 }
 
 #[test]
@@ -135,9 +150,10 @@ fn drop_acked_reports_touch() {
         tag: [0u8; 32],
         message_ids: vec![id],
     });
-    assert!(drop_acked_bundles(&mut st, &id));
+    let mut progress = UploadProgress::default();
+    assert!(drop_acked_bundles(&mut st, &mut progress, &id));
     assert!(st.pending_bundles[0].message_ids.is_empty());
-    assert!(!drop_acked_bundles(&mut st, &id));
+    assert!(!drop_acked_bundles(&mut st, &mut progress, &id));
 }
 
 #[tokio::test]
@@ -500,6 +516,7 @@ async fn delete_reaches_the_peer_only_if_the_message_may_have() {
 
 struct FakeDht {
     records: RefCell<HashMap<Vec<u8>, Vec<u8>>>,
+    puts: RefCell<Vec<Instant>>,
     loses_uploads: Cell<bool>,
     waiting_fetches: Cell<usize>,
     answers_fetches: watch::Sender<bool>,
@@ -509,13 +526,26 @@ impl FakeDht {
     fn new() -> Rc<Self> {
         Rc::new(Self {
             records: RefCell::default(),
+            puts: RefCell::default(),
             loses_uploads: Cell::new(false),
             waiting_fetches: Cell::new(0),
             answers_fetches: watch::Sender::new(true),
         })
     }
 
+    fn put_count(&self) -> usize {
+        self.puts.borrow().len()
+    }
+
+    fn take_put_pauses(&self) -> Vec<u64> {
+        let puts = self.puts.take();
+        puts.windows(2)
+            .map(|pair| (pair[1] - pair[0]).as_secs())
+            .collect()
+    }
+
     fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        self.puts.borrow_mut().push(Instant::now());
         if self.loses_uploads.get() {
             return false;
         }
@@ -538,6 +568,8 @@ struct Device {
     peer_id: PeerId,
     cmd_tx: mpsc::Sender<SwarmCommand>,
     sent: Rc<RefCell<Vec<Vec<u8>>>>,
+    event_tx: mpsc::Sender<AppEvent>,
+    events: RefCell<mpsc::Receiver<AppEvent>>,
 }
 
 impl Device {
@@ -580,13 +612,55 @@ impl Device {
             }
         });
 
+        let (event_tx, event_rx) = mpsc::channel(64);
         Self {
             user_id: get_local_user_id(&db).unwrap(),
             peer_id: init_transport(&db).unwrap().peer_id,
             db,
             cmd_tx,
             sent,
+            event_tx,
+            events: RefCell::new(event_rx),
         }
+    }
+
+    fn start_uploads(&self, online: &watch::Sender<bool>) -> JoinHandle<()> {
+        let cmd_tx = self.cmd_tx.clone();
+        tokio::task::spawn_local(run_uploads(
+            self.db.clone(),
+            async move || cmd_tx.clone(),
+            self.event_tx.clone(),
+            online.subscribe(),
+        ))
+    }
+
+    fn announcements(&self) -> Vec<(&'static str, Vec<MessageId>)> {
+        let mut events = self.events.borrow_mut();
+        std::iter::from_fn(|| events.try_recv().ok())
+            .map(|event| match event {
+                AppEvent::OfflineBundlePublished { message_ids, .. } => ("uploaded", message_ids),
+                AppEvent::OfflineQueueDrained {
+                    finalized_deletes, ..
+                } => ("drained", finalized_deletes),
+                _ => ("other", vec![]),
+            })
+            .collect()
+    }
+
+    fn progress_rows(&self) -> usize {
+        let rows = self.db.raw_readall(TABLE_CONVERSATION).unwrap();
+        rows.iter()
+            .filter(|(key, _)| key.starts_with("upload_progress:"))
+            .count()
+    }
+
+    fn shown_status(&self, other: &Device, id: MessageId) -> String {
+        let contact = Contact::load(&self.db, &other.user_id).unwrap().unwrap();
+        let progress = UploadProgress::load(&self.db, &other.user_id);
+        let row = text_stored(id, Direction::Sent, MessageStatus::Sending, 1).into();
+        let mut rows = [row];
+        apply_offline_overlay(&mut rows, &contact.offline, &progress);
+        rows[0].status.clone()
     }
 
     fn address(&self) -> ProtocolAddress {
@@ -628,7 +702,7 @@ impl Device {
             .is_some()
     }
 
-    async fn upload(&self, other: &Device, message: KursalMessage) {
+    async fn queue(&self, other: &Device, message: KursalMessage) {
         let plaintext = message.serialize().unwrap();
         let ciphertext = message_send(self.db.clone(), &other.address(), &plaintext)
             .await
@@ -640,20 +714,36 @@ impl Device {
             ciphertext,
             &self.cmd_tx,
             self.db.clone(),
-            None,
         )
         .await
         .unwrap();
-        flush_now(&other.user_id, &self.cmd_tx, self.db.clone(), None)
+    }
+
+    async fn flush(&self, other: &Device) {
+        flush_now(&other.user_id, &self.cmd_tx, self.db.clone())
             .await
             .unwrap();
+    }
+
+    async fn upload(&self, other: &Device, message: KursalMessage, dht: &FakeDht) {
+        let puts = dht.put_count();
+        self.queue(other, message).await;
+        self.flush(other).await;
+        wait_until(|| dht.put_count() > puts).await;
         self.handled_commands().await;
     }
 
-    async fn republish(&self, other: &Device) {
-        republish_pending(&other.user_id, &self.cmd_tx, self.db.clone())
-            .await
-            .unwrap();
+    async fn republish(&self, other: &Device, dht: &FakeDht) {
+        let puts = dht.put_count();
+        republish_pending(
+            &other.user_id,
+            &self.cmd_tx,
+            self.db.clone(),
+            &self.event_tx,
+        )
+        .await
+        .unwrap();
+        wait_until(|| dht.put_count() >= puts + self.pending_slots(other).len()).await;
         self.handled_commands().await;
     }
 
@@ -762,12 +852,15 @@ async fn receiver_catches_up_after_lost_uploads() {
             let dht = FakeDht::new();
             let (alice, bob) = paired_devices(&env, &dht).await;
             let (late, next) = (MessageId::new(), MessageId::new());
+            let online = watch::Sender::new(true);
+            alice.start_uploads(&online);
 
             alice.lose_slots(&bob, 6).await;
             dht.loses_uploads.set(true);
-            alice.upload(&bob, text(late)).await;
+            alice.upload(&bob, text(late), &dht).await;
             dht.loses_uploads.set(false);
-            alice.upload(&bob, text(next)).await;
+            alice.upload(&bob, text(next), &dht).await;
+            online.send_replace(false);
 
             dht.answers_fetches.send_replace(false);
             let catch_up_during_poll = async {
@@ -784,7 +877,7 @@ async fn receiver_catches_up_after_lost_uploads() {
             alice.receive_ack(&bob, &next).await;
             wait_until(|| alice.pending_slots(&bob) == [6]).await;
 
-            alice.republish(&bob).await;
+            alice.republish(&bob, &dht).await;
             alice.lose_slots(&bob, 7).await;
             alice.tell_position(&bob, &env).await;
             assert!(bob.has_message(&alice, &late));
@@ -849,16 +942,168 @@ async fn acknowledged_upload_is_kept_until_it_is_stored() {
             .unwrap();
 
             dht.loses_uploads.set(true);
-            alice.republish(&bob).await;
+            alice.republish(&bob, &dht).await;
             alice.receive_ack(&bob, &acked_first).await;
             assert_eq!(alice.pending_slots(&bob), [0, 1, 2]);
 
             dht.loses_uploads.set(false);
-            alice.republish(&bob).await;
+            alice.republish(&bob, &dht).await;
             wait_until(|| alice.pending_slots(&bob) == [1, 2]).await;
 
             alice.receive_ack(&bob, &stored_first).await;
             wait_until(|| alice.pending_slots(&bob) == [1]).await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn upload_is_retried_until_stored_and_only_then_announced() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = TestEnv::new();
+            let dht = FakeDht::new();
+            let (alice, bob) = paired_devices(&env, &dht).await;
+            let id = MessageId::new();
+            let online = watch::Sender::new(false);
+            alice.start_uploads(&online);
+
+            alice.queue(&bob, text(id)).await;
+            alice.flush(&bob).await;
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            assert_eq!(dht.put_count(), 0);
+
+            dht.loses_uploads.set(true);
+            online.send_replace(true);
+            tokio::time::sleep(Duration::from_secs(110)).await;
+            assert_eq!(dht.take_put_pauses(), [15, 30, 60]);
+
+            online.send_replace(false);
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            assert_eq!(dht.put_count(), 0);
+
+            online.send_replace(true);
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            assert_eq!(dht.take_put_pauses(), [15]);
+            assert_eq!(alice.shown_status(&bob, id), "queued");
+            assert_eq!(alice.announcements(), []);
+
+            dht.loses_uploads.set(false);
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            assert_eq!(dht.put_count(), 1);
+            assert_eq!(alice.shown_status(&bob, id), "queued_in_dht");
+            assert_eq!(
+                alice.announcements(),
+                [("uploaded", vec![id]), ("drained", vec![])]
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_uploads_go_out_two_at_a_time() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = TestEnv::new();
+            let dht = FakeDht::new();
+            let (alice, bob) = paired_devices(&env, &dht).await;
+            for _ in 0..5 {
+                alice.queue(&bob, text(MessageId::new())).await;
+                alice.flush(&bob).await;
+            }
+
+            let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+            let online = watch::Sender::new(true);
+            tokio::task::spawn_local(run_uploads(
+                alice.db.clone(),
+                async move || cmd_tx.clone(),
+                alice.event_tx.clone(),
+                online.subscribe(),
+            ));
+
+            let mut unanswered = Vec::new();
+            for expected in [2, 2, 2, 2, 1] {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                while let Ok(SwarmCommand::PublishDht { reply_tx, .. }) = cmd_rx.try_recv() {
+                    unanswered.push(reply_tx.unwrap());
+                }
+                assert_eq!(unanswered.len(), expected);
+                unanswered.remove(0).send(true).unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn upload_progress_survives_a_restart_and_is_cleaned_up() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = TestEnv::new();
+            let dht = FakeDht::new();
+            let (alice, bob) = paired_devices(&env, &dht).await;
+            let (stored_first, acked_first) = (MessageId::new(), MessageId::new());
+            let online = watch::Sender::new(true);
+            let uploads = alice.start_uploads(&online);
+
+            alice.upload(&bob, text(stored_first), &dht).await;
+            wait_until(|| alice.shown_status(&bob, stored_first) == "queued_in_dht").await;
+            dht.loses_uploads.set(true);
+            alice.upload(&bob, text(acked_first), &dht).await;
+            alice.receive_ack(&bob, &acked_first).await;
+
+            uploads.abort();
+            let _ = uploads.await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            drop(alice);
+            let alice = Device::new(&env, "alice", &dht).await;
+            assert_eq!(alice.pending_slots(&bob), [0, 1]);
+            assert_eq!(alice.shown_status(&bob, stored_first), "queued_in_dht");
+
+            dht.loses_uploads.set(false);
+            dht.puts.take();
+            alice.start_uploads(&online);
+            wait_until(|| alice.pending_slots(&bob) == [0]).await;
+            assert_eq!(dht.put_count(), 1);
+
+            alice.receive_ack(&bob, &stored_first).await;
+            assert!(alice.pending_slots(&bob).is_empty());
+            assert_eq!(alice.progress_rows(), 0);
+
+            alice.upload(&bob, text(MessageId::new()), &dht).await;
+            wait_until(|| alice.progress_rows() == 1).await;
+            Contact::delete(&alice.db, &bob.user_id).unwrap();
+            assert_eq!(alice.progress_rows(), 0);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn edit_queued_after_an_upload_waits_for_its_own_upload() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = TestEnv::new();
+            let dht = FakeDht::new();
+            let (alice, bob) = paired_devices(&env, &dht).await;
+            let (id, deleted) = (MessageId::new(), MessageId::new());
+            let online = watch::Sender::new(false);
+            alice.start_uploads(&online);
+
+            alice.queue(&bob, text(id)).await;
+            alice.flush(&bob).await;
+            let delete = MessageDelete { target_id: deleted };
+            alice
+                .queue(&bob, KursalMessage::MessageDelete(delete))
+                .await;
+            let (contact_id, target) = (hex::encode(bob.user_id.0), hex::encode(deleted.0));
+            set_pending_sync(&alice.db, &contact_id, &target, true).unwrap();
+
+            online.send_replace(true);
+            wait_until(|| alice.shown_status(&bob, id) == "queued_in_dht").await;
+            assert_eq!(alice.announcements(), [("uploaded", vec![id])]);
+            assert_eq!(list_pending_sync(&alice.db).len(), 1);
+
+            alice.flush(&bob).await;
+            wait_until(|| list_pending_sync(&alice.db).is_empty()).await;
+            assert_eq!(alice.announcements(), [("drained", vec![deleted])]);
         })
         .await;
 }
