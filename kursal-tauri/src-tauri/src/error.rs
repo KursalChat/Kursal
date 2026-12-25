@@ -49,6 +49,8 @@ impl From<KursalError> for CommandError {
             KursalError::UnstrippableImage => "unstrippable_image",
             KursalError::FileOfferNotFound => "file_offer_not_found",
             KursalError::NotConnected => "not_connected",
+            KursalError::UnprovenPeer => "unproven_peer",
+            KursalError::OutdatedPeer => "outdated_peer",
         };
         Self::new(code, e.to_string())
     }

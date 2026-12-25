@@ -12,8 +12,8 @@ use crate::{
         stream::{stream_decrypt, stream_encrypt},
     },
     first_contact::{
-        ContactResponse, WireMessage, claim_new_contact, drop_half_open_session, make_username,
-        register_ack_waiter,
+        ContactReply, ContactResponse, WireMessage, claim_new_contact, drop_half_open_session,
+        make_username, proof::PairingKeys, register_ack_waiter,
     },
     identity::UserId,
     messaging::{enums::MessageId, offline::new_offline_state},
@@ -305,6 +305,7 @@ impl LtcState {
         let remote_address = ProtocolAddress::new(hex::encode(user_id.0), DEVICE_ID);
         let mailbox_kem_prekey_id: u32 = bundle.kyber_pre_key_id.into();
         let mailbox_kem_pub = bundle.kyber_pre_key_public.serialize().to_vec();
+        let publisher = PairingKeys::remote(&bundle, &payload.dilithium_pub_key);
         session_initiate(db.clone(), bundle, &remote_address).await?;
 
         let result = async {
@@ -340,11 +341,10 @@ impl LtcState {
                 mailbox_ephemeral_pub: Vec::new(),
             };
 
-            let wire = WireMessage::ContactResponse(response);
-            let response_bytes = bincode::serialize(&wire)?;
+            let reply = ContactReply::sign(response, &publisher, &db)?;
 
             let (peer_id, known_addresses) =
-                reach_publisher(&payload, &response_bytes, &user_id, &db, swarm).await?;
+                reach_publisher(&payload, &reply, &publisher, &user_id, &db, swarm).await?;
 
             let contact = Contact {
                 user_id: user_id.clone(),
@@ -482,7 +482,8 @@ impl LtcPayload {
 
 async fn reach_publisher(
     payload: &LtcPayload,
-    response_bytes: &[u8],
+    reply: &ContactReply,
+    publisher: &PairingKeys,
     user_id: &UserId,
     db: &SharedDatabase,
     swarm: &SwarmHandle,
@@ -493,8 +494,8 @@ async fn reach_publisher(
     let card_attempt = deliver_response(
         &payload.peer_id,
         &payload.relay_addresses,
-        payload.payload_id,
-        response_bytes,
+        reply,
+        publisher,
         &swarm.cmd_tx,
     );
     let pointer_lookup = fetch_ltc_pointer(
@@ -553,8 +554,8 @@ async fn reach_publisher(
     let pointer_attempt = deliver_response(
         &pointer.peer_id,
         &pointer.relay_addresses,
-        payload.payload_id,
-        response_bytes,
+        reply,
+        publisher,
         &swarm.cmd_tx,
     );
     tokio::pin!(pointer_attempt);
@@ -586,8 +587,8 @@ async fn reach_publisher(
 async fn deliver_response(
     peer_id: &str,
     addresses: &[String],
-    payload_id: MessageId,
-    response_bytes: &[u8],
+    reply: &ContactReply,
+    publisher: &PairingKeys,
     cmd_tx: &mpsc::Sender<SwarmCommand>,
 ) -> Result<()> {
     let peer = PeerId::from_str(peer_id)
@@ -595,12 +596,14 @@ async fn deliver_response(
     let addresses = routable_multiaddrs(addresses)
         .map_err(|err| KursalError::Network(format!("Invalid addresses: {err}")))?;
 
-    let waiter = register_ack_waiter(payload_id, peer);
+    let data = bincode::serialize(&WireMessage::ContactReply(reply.clone()))?;
+
+    let waiter = register_ack_waiter(reply.response.payload_id, peer);
 
     let sent = cmd_tx
         .send(SwarmCommand::SendMessage {
             peer_id: peer,
-            data: response_bytes.to_vec(),
+            data,
             addresses,
         })
         .await;
@@ -609,16 +612,8 @@ async fn deliver_response(
         return Err(KursalError::Network("Could not send response".to_string()));
     }
 
-    match waiter.answer(Duration::from_secs(ACK_TIMEOUT_SECS)).await {
-        Some(Ok(())) => Ok(()),
-        Some(Err(reason)) => {
-            log::warn!("[ltc] publisher refused the handshake: {}", reason.as_str());
-            Err(KursalError::Identity(reason.as_str().to_string()))
-        }
-        None => Err(KursalError::Network(
-            "No answer from the other device".to_string(),
-        )),
-    }
+    let answer = waiter.answer(Duration::from_secs(ACK_TIMEOUT_SECS)).await;
+    reply.check_answer(answer, &peer, publisher)
 }
 
 pub fn ltc_rendezvous_tag(payload_id: &MessageId, dilithium_pub_key: &[u8]) -> [u8; 32] {

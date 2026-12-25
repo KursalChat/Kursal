@@ -8,8 +8,8 @@ use crate::{
         stream::{stream_decrypt, stream_encrypt},
     },
     first_contact::{
-        ContactResponse, WireMessage, claim_new_contact, drop_half_open_session, make_username,
-        register_ack_waiter,
+        ContactReply, ContactResponse, WireMessage, claim_new_contact, drop_half_open_session,
+        make_username, proof::PairingKeys, register_ack_waiter,
     },
     identity::UserId,
     messaging::{enums::MessageId, offline::new_offline_state},
@@ -308,6 +308,7 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
     let remote_address = ProtocolAddress::new(hex::encode(user_id), DEVICE_ID);
     let mailbox_kem_prekey_id: u32 = bundle.kyber_pre_key_id.into();
     let mailbox_kem_pub = bundle.kyber_pre_key_public.serialize().to_vec();
+    let publisher = PairingKeys::remote(&bundle, &payload.dilithium_pub_key);
     let mailbox_opk_pub = bundle
         .pre_key_public
         .ok_or_else(|| KursalError::Crypto("OTP bundle missing one-time prekey".to_string()))?;
@@ -357,8 +358,8 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
             mailbox_ephemeral_pub,
         };
 
-        let wire = WireMessage::ContactResponse(response);
-        let response_bytes = bincode::serialize(&wire)?;
+        let reply = ContactReply::sign(response, &publisher, &db)?;
+        let reply_bytes = bincode::serialize(&WireMessage::ContactReply(reply.clone()))?;
 
         let publisher_peer = PeerId::from_str(&payload.peer_id).ok_kursal(KursalError::Network)?;
         let publisher_addrs = routable_multiaddrs(&contact.known_addresses)?;
@@ -393,7 +394,7 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
             .cmd_tx
             .send(SwarmCommand::SendMessage {
                 peer_id: publisher_peer,
-                data: response_bytes,
+                data: reply_bytes,
                 addresses: publisher_addrs,
             })
             .await;
@@ -402,25 +403,17 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
             return Err(KursalError::Network("Could not send response".to_string()));
         }
 
-        match waiter.answer(Duration::from_secs(ACK_TIMEOUT_SECS)).await {
-            Some(Ok(())) => {
-                contact.save(&db)?;
-                let _ = swarm
-                    .cmd_tx
-                    .send(SwarmCommand::ContactAdded {
-                        contact: contact.clone(),
-                    })
-                    .await;
-                Ok(contact)
-            }
-            Some(Err(reason)) => {
-                log::warn!("[otp] publisher refused the handshake: {}", reason.as_str());
-                Err(KursalError::Identity(reason.as_str().to_string()))
-            }
-            None => Err(KursalError::Network(
-                "No answer from the other device".to_string(),
-            )),
-        }
+        let answer = waiter.answer(Duration::from_secs(ACK_TIMEOUT_SECS)).await;
+        reply.check_answer(answer, &publisher_peer, &publisher)?;
+
+        contact.save(&db)?;
+        let _ = swarm
+            .cmd_tx
+            .send(SwarmCommand::ContactAdded {
+                contact: contact.clone(),
+            })
+            .await;
+        Ok(contact)
     }
     .await;
 

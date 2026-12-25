@@ -139,6 +139,8 @@
     "identity": "There was a problem with your identity keys.",
     "io": "Couldn't read or write a file. Please try again.",
     "unstrippable_image": "This image's hidden data (like location) couldn't be removed, so it wasn't sent.",
+    "unproven_peer": "The device that answered couldn't prove it belongs to this person. Nothing was added.",
+    "outdated_peer": "The other person needs to update Kursal first.",
     "unknown": "Something went wrong. Please try again."
   },
   "avatar": {

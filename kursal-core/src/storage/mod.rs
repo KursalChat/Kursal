@@ -43,16 +43,17 @@ pub fn delete_message_history_all(db: &Database) -> Result<()> {
     db.raw_delete_all(TABLE_MESSAGES)
 }
 
-pub fn get_local_identity_pub(db: &Database) -> Result<Vec<u8>> {
+pub fn get_local_identity(db: &Database) -> Result<IdentityKeyPair> {
     let identity_bytes = Zeroizing::new(
         db.raw_read(TABLE_IDENTITY_KEYS, "local_identity")?
             .ok_or(KursalError::Storage("No local identity".to_string()))?,
     );
 
-    let identity_keypair =
-        IdentityKeyPair::try_from(identity_bytes.as_slice()).ok_kursal(KursalError::Identity)?;
+    IdentityKeyPair::try_from(identity_bytes.as_slice()).ok_kursal(KursalError::Identity)
+}
 
-    Ok(identity_keypair.public_key().serialize().to_vec())
+pub fn get_local_identity_pub(db: &Database) -> Result<Vec<u8>> {
+    Ok(get_local_identity(db)?.public_key().serialize().to_vec())
 }
 
 pub fn get_local_user_id(db: &Database) -> Result<UserId> {

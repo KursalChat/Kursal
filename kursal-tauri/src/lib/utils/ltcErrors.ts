@@ -1,5 +1,5 @@
 import { t } from '#lib/i18n/index.js';
-import { parseError } from '#lib/utils/errors.js';
+import { errorText, parseError } from '#lib/utils/errors.js';
 
 // The core answers a refused card with the reason in the error message.
 export function ltcImportErrorText(e: unknown): string {
@@ -12,5 +12,5 @@ export function ltcImportErrorText(e: unknown): string {
   if (raw.includes('belongs to another contact')) return t('addContact.ltc.peerConflictError');
   if (raw.includes('yourself')) return t('addContact.ltc.selfError');
   if (code === 'network') return t('addContact.ltc.noAnswerError');
-  return t('addContact.ltc.invalidFileError');
+  return errorText(e, 'addContact.ltc.invalidFileError');
 }

@@ -1,4 +1,6 @@
 use crate::{
+    KursalError,
+    api::handle_incoming,
     contacts::Contact,
     crypto::{
         PreKeyBundleData,
@@ -6,8 +8,10 @@ use crate::{
         session_initiate,
     },
     first_contact::{
-        ContactResponse, FcRejectReason, WireMessage, claim_handshake, handle_fc_response,
+        ContactReply, ContactResponse, FcRejectReason, WireMessage, claim_handshake,
+        handle_fc_response,
         ltc::{LtcPayload, LtcPointer, LtcState, fetch_ltc_pointer, ltc_rendezvous_tag},
+        proof::{PairingKeys, PairingProof, PairingStatement, PairingStep},
         resolve_ack_waiter,
     },
     identity::{
@@ -20,8 +24,9 @@ use crate::{
         swarm::{SwarmCommand, SwarmHandle},
     },
     storage::{
-        Database, RelayConfig, SharedDatabase, TABLE_KYBER_PRE_KEYS, get_contact_terminated,
-        get_dilithium_pub, get_dilithium_secret, get_timestamp_secs, set_contact_terminated,
+        Database, RelayConfig, SharedDatabase, TABLE_KYBER_PRE_KEYS, TABLE_SESSIONS,
+        get_contact_terminated, get_dilithium_pub, get_dilithium_secret, get_timestamp_secs,
+        set_contact_terminated,
     },
     tests::TestEnv,
 };
@@ -40,12 +45,24 @@ async fn make_peer(env: &TestEnv, name: &str) -> SharedDatabase {
     SharedDatabase::from_db(db)
 }
 
-async fn contact_response(peer: &SharedDatabase, payload_id: MessageId) -> ContactResponse {
+pub(super) fn signed_reply(
+    response: ContactResponse,
+    signer: &SharedDatabase,
+    publisher: &SharedDatabase,
+) -> ContactReply {
+    ContactReply::sign(response, &PairingKeys::local(publisher).unwrap(), signer).unwrap()
+}
+
+async fn contact_reply(
+    peer: &SharedDatabase,
+    publisher: &SharedDatabase,
+    payload_id: MessageId,
+) -> ContactReply {
     let bundle = PreKeyBundleData::build_pre_key_bundle(peer.clone())
         .await
         .unwrap();
 
-    ContactResponse {
+    let response = ContactResponse {
         payload_id,
         pre_key_bundle: bundle.serialize().unwrap(),
         peer_id: PeerId::random().to_base58(),
@@ -54,24 +71,23 @@ async fn contact_response(peer: &SharedDatabase, payload_id: MessageId) -> Conta
         mailbox_kem_ct: vec![],
         mailbox_kem_prekey_id: 0,
         mailbox_ephemeral_pub: vec![],
-    }
+    };
+    signed_reply(response, peer, publisher)
 }
 
-fn sender(response: &ContactResponse) -> PeerId {
-    response.peer_id.parse().unwrap()
+fn sender(reply: &ContactReply) -> PeerId {
+    reply.response.peer_id.parse().unwrap()
 }
 
-fn responder_id(response: &ContactResponse) -> UserId {
-    let bundle = PreKeyBundleData::deserialize(&response.pre_key_bundle).unwrap();
+fn responder_id(reply: &ContactReply) -> UserId {
+    let bundle = PreKeyBundleData::deserialize(&reply.response.pre_key_bundle).unwrap();
     let identity = bundle.identity_key.public_key().serialize().to_vec();
 
     UserId(Sha256::digest(&identity).into())
 }
 
-async fn contact_saved(db: &SharedDatabase, response: &ContactResponse) -> bool {
-    Contact::load(db, &responder_id(response))
-        .unwrap()
-        .is_some()
+async fn contact_saved(db: &SharedDatabase, reply: &ContactReply) -> bool {
+    Contact::load(db, &responder_id(reply)).unwrap().is_some()
 }
 
 async fn load_state(db: &SharedDatabase) -> Option<LtcState> {
@@ -100,16 +116,27 @@ fn assert_rejected(rx: &mut mpsc::Receiver<SwarmCommand>, expected: FcRejectReas
     }
 }
 
-fn assert_accepted(rx: &mut mpsc::Receiver<SwarmCommand>) {
+fn assert_accepted(
+    rx: &mut mpsc::Receiver<SwarmCommand>,
+    reply: &ContactReply,
+    publisher: &SharedDatabase,
+    swarm: &SwarmHandle,
+) {
     match last_wire(rx) {
-        Some(WireMessage::ContactAccepted(_)) => {}
+        Some(WireMessage::ContactAccepted { payload_id, proof }) => {
+            let publisher = PairingKeys::local(publisher).unwrap();
+            assert_eq!(payload_id, reply.response.payload_id);
+            reply
+                .check_answer(Some(Ok(proof)), &swarm.peer_id, &publisher)
+                .unwrap();
+        }
         other => panic!("expected an acceptance, got {}", wire_name(other)),
     }
 }
 
 fn wire_name(wire: Option<WireMessage>) -> &'static str {
     match wire {
-        Some(WireMessage::ContactAccepted(_)) => "ContactAccepted",
+        Some(WireMessage::ContactAccepted { .. }) => "ContactAccepted",
         Some(WireMessage::ContactRejected { .. }) => "ContactRejected",
         Some(_) => "another wire message",
         None => "nothing",
@@ -122,15 +149,16 @@ fn no_swarm() -> mpsc::Sender<SwarmCommand> {
 }
 
 fn channels() -> (
-    mpsc::Sender<SwarmCommand>,
+    SwarmHandle,
     mpsc::Receiver<SwarmCommand>,
     mpsc::Sender<crate::api::AppEvent>,
     mpsc::Receiver<crate::api::AppEvent>,
 ) {
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
     let (event_tx, event_rx) = mpsc::channel(64);
+    let swarm = fake_swarm(PeerId::random(), cmd_tx);
 
-    (cmd_tx, cmd_rx, event_tx, event_rx)
+    (swarm, cmd_rx, event_tx, event_rx)
 }
 
 #[tokio::test]
@@ -313,21 +341,21 @@ async fn ltc_use_is_counted_on_accept() {
     let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
         .await
         .unwrap();
-    let response = contact_response(&bob, state.payload_id).await;
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
 
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
 
-    assert_accepted(&mut cmd_rx);
-    assert!(contact_saved(&alice, &response).await);
+    assert_accepted(&mut cmd_rx, &reply, &alice, &swarm);
+    assert!(contact_saved(&alice, &reply).await);
     assert_eq!(uses(&alice).await, 1);
 }
 
@@ -339,24 +367,24 @@ async fn ltc_unlimited_code_accepts_repeatedly() {
     let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
         .await
         .unwrap();
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
 
     for i in 0..3 {
         let peer = make_peer(&env, &format!("ltc_unlimited_peer{i}")).await;
-        let response = contact_response(&peer, state.payload_id).await;
+        let reply = contact_reply(&peer, &alice, state.payload_id).await;
 
         handle_fc_response(
-            sender(&response),
-            response.clone(),
+            sender(&reply),
+            reply.clone(),
             alice.clone(),
-            &cmd_tx,
+            &swarm,
             &event_tx,
         )
         .await
         .unwrap();
 
-        assert_accepted(&mut cmd_rx);
-        assert!(contact_saved(&alice, &response).await);
+        assert_accepted(&mut cmd_rx, &reply, &alice, &swarm);
+        assert!(contact_saved(&alice, &reply).await);
     }
 
     assert_eq!(uses(&alice).await, 3);
@@ -372,27 +400,27 @@ async fn ltc_rejects_once_max_uses_is_reached() {
     let state = LtcState::create(alice.clone(), &no_swarm(), Some(1), Some(3600))
         .await
         .unwrap();
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
 
-    let first = contact_response(&bob, state.payload_id).await;
+    let first = contact_reply(&bob, &alice, state.payload_id).await;
     handle_fc_response(
         sender(&first),
         first.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &first, &alice, &swarm);
     assert_eq!(uses(&alice).await, 1);
 
-    let second = contact_response(&carol, state.payload_id).await;
+    let second = contact_reply(&carol, &alice, state.payload_id).await;
     handle_fc_response(
         sender(&second),
         second.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
@@ -413,13 +441,19 @@ async fn ltc_lowering_max_uses_below_current_uses_exhausts_the_code() {
     let state = LtcState::create(alice.clone(), &no_swarm(), Some(5), Some(3600))
         .await
         .unwrap();
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
 
-    let first = contact_response(&bob, state.payload_id).await;
-    handle_fc_response(sender(&first), first, alice.clone(), &cmd_tx, &event_tx)
-        .await
-        .unwrap();
-    assert_accepted(&mut cmd_rx);
+    let first = contact_reply(&bob, &alice, state.payload_id).await;
+    handle_fc_response(
+        sender(&first),
+        first.clone(),
+        alice.clone(),
+        &swarm,
+        &event_tx,
+    )
+    .await
+    .unwrap();
+    assert_accepted(&mut cmd_rx, &first, &alice, &swarm);
     assert_eq!(uses(&alice).await, 1);
 
     let dto = LtcState::update_limits(alice.clone(), Some(1), Some(3600))
@@ -428,12 +462,12 @@ async fn ltc_lowering_max_uses_below_current_uses_exhausts_the_code() {
     assert_eq!(dto.max_uses, Some(1));
     assert_eq!(dto.uses, 1);
 
-    let second = contact_response(&carol, state.payload_id).await;
+    let second = contact_reply(&carol, &alice, state.payload_id).await;
     handle_fc_response(
         sender(&second),
         second.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
@@ -452,39 +486,39 @@ async fn ltc_response_from_a_removed_contact_re_adds_them() {
     let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
         .await
         .unwrap();
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
 
-    let first = contact_response(&bob, state.payload_id).await;
+    let first = contact_reply(&bob, &alice, state.payload_id).await;
     handle_fc_response(
         sender(&first),
         first.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &first, &alice, &swarm);
 
     let bob_hex = hex::encode(responder_id(&first).0);
     set_contact_terminated(&alice, &bob_hex, true).unwrap();
 
-    let again = contact_response(&bob, state.payload_id).await;
+    let again = contact_reply(&bob, &alice, state.payload_id).await;
     handle_fc_response(
         sender(&again),
         again.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &again, &alice, &swarm);
 
     let readded = Contact::load(&alice, &responder_id(&again))
         .unwrap()
         .unwrap();
-    assert_eq!(readded.peer_id, again.peer_id);
+    assert_eq!(readded.peer_id, again.response.peer_id);
     assert!(!get_contact_terminated(&alice, &bob_hex));
     assert_eq!(uses(&alice).await, 2);
 }
@@ -498,36 +532,36 @@ async fn ltc_response_during_another_handshake_is_refused() {
     let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
         .await
         .unwrap();
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
 
-    let response = contact_response(&bob, state.payload_id).await;
-    let claim = claim_handshake(&responder_id(&response)).unwrap();
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
+    let claim = claim_handshake(&responder_id(&reply)).unwrap();
 
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
     assert_rejected(&mut cmd_rx, FcRejectReason::InProgress);
-    assert!(!contact_saved(&alice, &response).await);
+    assert!(!contact_saved(&alice, &reply).await);
     assert_eq!(uses(&alice).await, 0);
 
     drop(claim);
-    let retry = contact_response(&bob, state.payload_id).await;
+    let retry = contact_reply(&bob, &alice, state.payload_id).await;
     handle_fc_response(
         sender(&retry),
         retry.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &retry, &alice, &swarm);
     assert!(contact_saved(&alice, &retry).await);
 }
 
@@ -540,18 +574,19 @@ async fn ltc_repeated_response_is_ignored_while_the_first_is_handled() {
     let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
         .await
         .unwrap();
-    let response = contact_response(&bob, state.payload_id).await;
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
 
     let (cmd_tx, mut cmd_rx) = mpsc::channel(1);
     let (event_tx, _event_rx) = mpsc::channel(8);
     cmd_tx.send(SwarmCommand::EnableNearby).await.unwrap();
+    let swarm = fake_swarm(PeerId::random(), cmd_tx);
 
     let handle = || {
         handle_fc_response(
-            sender(&response),
-            response.clone(),
+            sender(&reply),
+            reply.clone(),
             alice.clone(),
-            &cmd_tx,
+            &swarm,
             &event_tx,
         )
     };
@@ -578,7 +613,7 @@ async fn ltc_repeated_response_is_ignored_while_the_first_is_handled() {
     assert_eq!(uses(&alice).await, 1);
 
     handle().await.unwrap();
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &reply, &alice, &swarm);
 }
 
 #[tokio::test]
@@ -591,30 +626,36 @@ async fn ltc_raising_max_uses_revives_an_exhausted_code() {
     let state = LtcState::create(alice.clone(), &no_swarm(), Some(1), Some(3600))
         .await
         .unwrap();
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
 
-    let first = contact_response(&bob, state.payload_id).await;
-    handle_fc_response(sender(&first), first, alice.clone(), &cmd_tx, &event_tx)
-        .await
-        .unwrap();
-    assert_accepted(&mut cmd_rx);
+    let first = contact_reply(&bob, &alice, state.payload_id).await;
+    handle_fc_response(
+        sender(&first),
+        first.clone(),
+        alice.clone(),
+        &swarm,
+        &event_tx,
+    )
+    .await
+    .unwrap();
+    assert_accepted(&mut cmd_rx, &first, &alice, &swarm);
 
     LtcState::update_limits(alice.clone(), Some(2), Some(3600))
         .await
         .unwrap();
 
-    let second = contact_response(&carol, state.payload_id).await;
+    let second = contact_reply(&carol, &alice, state.payload_id).await;
     handle_fc_response(
         sender(&second),
         second.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
 
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &second, &alice, &swarm);
     assert!(contact_saved(&alice, &second).await);
     assert_eq!(uses(&alice).await, 2);
 }
@@ -632,20 +673,20 @@ async fn ltc_expired_code_is_rejected() {
     state.expires_at = get_timestamp_secs().unwrap() - 1;
     state.save(&alice).unwrap();
 
-    let response = contact_response(&bob, state.payload_id).await;
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
 
     assert_rejected(&mut cmd_rx, FcRejectReason::Expired);
-    assert!(!contact_saved(&alice, &response).await);
+    assert!(!contact_saved(&alice, &reply).await);
     assert_eq!(uses(&alice).await, 0);
 }
 
@@ -662,20 +703,20 @@ async fn ltc_revoked_code_is_rejected() {
         .await
         .unwrap();
 
-    let response = contact_response(&bob, state.payload_id).await;
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
 
     assert_rejected(&mut cmd_rx, FcRejectReason::Unknown);
-    assert!(!contact_saved(&alice, &response).await);
+    assert!(!contact_saved(&alice, &reply).await);
 }
 
 #[tokio::test]
@@ -688,20 +729,20 @@ async fn ltc_unknown_payload_id_is_rejected() {
         .await
         .unwrap();
 
-    let response = contact_response(&bob, MessageId::new()).await;
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let reply = contact_reply(&bob, &alice, MessageId::new()).await;
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
 
     assert_rejected(&mut cmd_rx, FcRejectReason::Unknown);
-    assert!(!contact_saved(&alice, &response).await);
+    assert!(!contact_saved(&alice, &reply).await);
     assert_eq!(uses(&alice).await, 0);
 }
 
@@ -714,28 +755,35 @@ async fn ltc_existing_contact_does_not_burn_a_use() {
     let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
         .await
         .unwrap();
-    let (cmd_tx, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
 
-    let response = contact_response(&bob, state.payload_id).await;
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &reply, &alice, &swarm);
     assert_eq!(uses(&alice).await, 1);
 
-    let mut again = response.clone();
+    let mut again = reply.response.clone();
     again.peer_id = PeerId::random().to_base58();
-    handle_fc_response(sender(&again), again, alice.clone(), &cmd_tx, &event_tx)
-        .await
-        .unwrap();
+    let again = signed_reply(again, &bob, &alice);
+    handle_fc_response(
+        sender(&again),
+        again.clone(),
+        alice.clone(),
+        &swarm,
+        &event_tx,
+    )
+    .await
+    .unwrap();
 
-    assert_accepted(&mut cmd_rx);
+    assert_accepted(&mut cmd_rx, &again, &alice, &swarm);
     assert_eq!(uses(&alice).await, 1);
 }
 
@@ -782,40 +830,41 @@ async fn ltc_response_replay_ignored() {
     let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
         .await
         .unwrap();
-    let response = contact_response(&bob, state.payload_id).await;
-    let bob_user_id = responder_id(&response);
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
+    let bob_user_id = responder_id(&reply);
 
-    let (cmd_tx, _cmd_rx, event_tx, _event_rx) = channels();
+    let (swarm, _cmd_rx, event_tx, _event_rx) = channels();
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
 
-    let stored_peer_id = response.peer_id.clone();
+    let stored_peer_id = reply.response.peer_id.clone();
     let mut contact = Contact::load(&alice, &bob_user_id).unwrap().unwrap();
     contact.verified = true;
     contact.offline.send_counter = 5;
     contact.save(&alice).unwrap();
 
     handle_fc_response(
-        sender(&response),
-        response.clone(),
+        sender(&reply),
+        reply.clone(),
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
     .unwrap();
 
-    let mut altered = response.clone();
+    let mut altered = reply.response.clone();
     altered.relay_addresses = vec!["/ip4/6.6.6.6/tcp/4001".to_string()];
     altered.peer_id = PeerId::random().to_base58();
-    handle_fc_response(sender(&altered), altered, alice.clone(), &cmd_tx, &event_tx)
+    let altered = signed_reply(altered, &bob, &alice);
+    handle_fc_response(sender(&altered), altered, alice.clone(), &swarm, &event_tx)
         .await
         .unwrap();
 
@@ -875,11 +924,24 @@ async fn pointer_record(tag: &[u8; 32], pointer: &LtcPointer, dilithium_pub: &[u
     .unwrap()
 }
 
+pub(super) fn sent_reply(data: &[u8]) -> ContactReply {
+    match bincode::deserialize(data).ok() {
+        Some(WireMessage::ContactReply(reply)) => reply,
+        other => panic!("expected a reply, got {}", wire_name(other)),
+    }
+}
+
+pub(super) fn answer_as(signer: &SharedDatabase, peer: PeerId, sent: &[u8]) {
+    let reply = sent_reply(sent);
+    let proof = reply.accept(&peer, signer).unwrap();
+    resolve_ack_waiter(peer, reply.response.payload_id, Ok(proof));
+}
+
 fn spawn_swarm_responder(
     mut cmd_rx: mpsc::Receiver<SwarmCommand>,
     records: Vec<Vec<u8>>,
     payload_id: MessageId,
-    ack: Option<std::result::Result<(), FcRejectReason>>,
+    ack: Option<std::result::Result<SharedDatabase, FcRejectReason>>,
     seen: Arc<StdMutex<Vec<String>>>,
 ) {
     tokio::spawn(async move {
@@ -893,11 +955,18 @@ fn spawn_swarm_responder(
                         let _ = reply_tx.send(record.clone()).await;
                     }
                 }
-                SwarmCommand::SendMessage { peer_id, .. } => {
+                SwarmCommand::SendMessage { peer_id, data, .. } => {
                     seen.lock().unwrap().push(peer_id.to_base58());
-                    if let Some(ack) = ack {
-                        resolve_ack_waiter(PeerId::random(), payload_id, ack);
-                        resolve_ack_waiter(peer_id, payload_id, ack);
+                    match &ack {
+                        Some(Ok(publisher)) => {
+                            answer_as(publisher, PeerId::random(), &data);
+                            answer_as(publisher, peer_id, &data);
+                        }
+                        Some(Err(reason)) => {
+                            resolve_ack_waiter(PeerId::random(), payload_id, Err(*reason));
+                            resolve_ack_waiter(peer_id, payload_id, Err(*reason));
+                        }
+                        None => {}
                     }
                 }
                 _ => {}
@@ -1160,7 +1229,7 @@ async fn ltc_import_falls_back_to_the_rendezvous_pointer() {
         cmd_rx,
         vec![pointer_record(&tag, &pointer, &payload.dilithium_pub_key).await],
         payload.payload_id,
-        Some(Ok(())),
+        Some(Ok(alice.clone())),
         seen.clone(),
     );
 
@@ -1231,6 +1300,7 @@ async fn import_with_one_live_peer(name: &str, card_is_live: bool) {
     let record = pointer_record(&tag, &pointer, &payload.dilithium_pub_key).await;
 
     let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+    let publisher = alice.clone();
     tokio::spawn(async move {
         let mut tried = Vec::new();
         while let Some(cmd) = cmd_rx.recv().await {
@@ -1241,11 +1311,11 @@ async fn import_with_one_live_peer(name: &str, card_is_live: bool) {
                 SwarmCommand::FetchDht { reply_tx, .. } => {
                     let _ = reply_tx.send(record.clone()).await;
                 }
-                SwarmCommand::SendMessage { peer_id, .. } => {
+                SwarmCommand::SendMessage { peer_id, data, .. } => {
                     tried.push(peer_id);
                     if tried == [card, rendezvous] {
                         resolve_ack_waiter(live, payload_id, Err(FcRejectReason::InProgress));
-                        resolve_ack_waiter(live, payload_id, Ok(()));
+                        answer_as(&publisher, live, &data);
                     }
                 }
                 _ => {}
@@ -1272,4 +1342,228 @@ async fn ltc_import_tries_the_rendezvous_peer_while_the_card_peer_is_silent() {
 #[tokio::test]
 async fn ltc_import_keeps_the_card_peer_when_the_pointer_is_stale() {
     import_with_one_live_peer("ltc_race_stale", true).await;
+}
+
+#[tokio::test]
+async fn ltc_reply_with_someone_elses_keys_is_refused() {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, "ltc_forged_alice").await;
+    let carol = make_peer(&env, "ltc_forged_carol").await;
+    let mallory = make_peer(&env, "ltc_forged_mallory").await;
+    let mallory_peer = PeerId::random();
+
+    let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
+        .await
+        .unwrap();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
+
+    let genuine = contact_reply(&carol, &alice, state.payload_id).await;
+    let mut moved = genuine.clone();
+    moved.response.peer_id = mallory_peer.to_base58();
+    let mut unsigned = moved.clone();
+    unsigned.proof = PairingProof {
+        identity_signature: vec![],
+        dilithium_signature: vec![],
+    };
+    let signed_by_mallory = signed_reply(moved.response.clone(), &mallory, &alice);
+    let forged = [unsigned, signed_by_mallory, moved, genuine.clone()];
+
+    for reply in &forged {
+        handle_fc_response(
+            mallory_peer,
+            reply.clone(),
+            alice.clone(),
+            &swarm,
+            &event_tx,
+        )
+        .await
+        .unwrap();
+        assert_rejected(&mut cmd_rx, FcRejectReason::Unknown);
+        assert!(!contact_saved(&alice, &genuine).await);
+        assert!(alice.raw_readall(TABLE_SESSIONS).unwrap().is_empty());
+        assert_eq!(uses(&alice).await, 0);
+    }
+
+    handle_fc_response(
+        sender(&genuine),
+        genuine.clone(),
+        alice.clone(),
+        &swarm,
+        &event_tx,
+    )
+    .await
+    .unwrap();
+    assert_accepted(&mut cmd_rx, &genuine, &alice, &swarm);
+
+    for reply in forged {
+        handle_fc_response(mallory_peer, reply, alice.clone(), &swarm, &event_tx)
+            .await
+            .unwrap();
+        assert_rejected(&mut cmd_rx, FcRejectReason::Unknown);
+    }
+    let saved = Contact::load(&alice, &responder_id(&genuine)).unwrap();
+    assert_eq!(saved.unwrap().peer_id, genuine.response.peer_id);
+    assert_eq!(uses(&alice).await, 1);
+}
+
+#[tokio::test]
+async fn ltc_card_with_a_swapped_peer_still_finds_its_owner() {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, "ltc_swapped_alice").await;
+    let bob = make_peer(&env, "ltc_swapped_bob").await;
+    let mallory = make_peer(&env, "ltc_swapped_mallory").await;
+    let (alice_peer, mallory_peer) = (PeerId::random(), PeerId::random());
+
+    let payload = alice_ltc_payload(&alice, &mallory_peer.to_base58()).await;
+    let card = payload.serialize().unwrap();
+    let import = async |records: Vec<Vec<u8>>| {
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+        let (alice, mallory) = (alice.clone(), mallory.clone());
+        tokio::spawn(async move {
+            while let Some(cmd) = cmd_rx.recv().await {
+                match cmd {
+                    SwarmCommand::GetListenAddresses { reply_tx } => {
+                        let _ = reply_tx.send(vec![]);
+                    }
+                    SwarmCommand::FetchDht { reply_tx, .. } => {
+                        for record in &records {
+                            let _ = reply_tx.send(record.clone()).await;
+                        }
+                    }
+                    SwarmCommand::SendMessage { peer_id, data, .. } if peer_id == alice_peer => {
+                        answer_as(&alice, peer_id, &data);
+                    }
+                    SwarmCommand::SendMessage { peer_id, data, .. } => {
+                        answer_as(&mallory, peer_id, &data);
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let card = LtcPayload::deserialize(&card).unwrap();
+        LtcState::import_ltc(card, bob.clone(), &fake_swarm(PeerId::random(), cmd_tx)).await
+    };
+
+    let fooled = import(vec![]).await;
+    assert!(matches!(fooled, Err(KursalError::UnprovenPeer)));
+    assert!(Contact::load_all(&bob).unwrap().is_empty());
+    assert!(bob.raw_readall(TABLE_SESSIONS).unwrap().is_empty());
+
+    let tag = ltc_rendezvous_tag(&payload.payload_id, &payload.dilithium_pub_key);
+    let pointer = signed_pointer(
+        &alice,
+        &tag,
+        payload.payload_id,
+        &alice_peer.to_base58(),
+        get_timestamp_secs().unwrap(),
+    )
+    .await;
+    let record = pointer_record(&tag, &pointer, &payload.dilithium_pub_key).await;
+    let contact = import(vec![record]).await.unwrap();
+    assert_eq!(contact.peer_id, alice_peer.to_base58());
+}
+
+#[tokio::test]
+async fn pairing_proof_needs_both_signatures_and_the_same_statement() {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, "proof_alice").await;
+    let mallory = make_peer(&env, "proof_mallory").await;
+    let alice_keys = PairingKeys::local(&alice).unwrap();
+    let mallory_keys = PairingKeys::local(&mallory).unwrap();
+
+    let statement = PairingStatement {
+        step: PairingStep::CodeReply,
+        signer_peer_id: "alice",
+        signer: &alice_keys,
+        other: &mallory_keys,
+        transcript: [1; 32],
+    };
+    let genuine = statement.sign(&alice).unwrap();
+    let forged = statement.sign(&mallory).unwrap();
+    assert!(statement.is_proven_by(&genuine));
+
+    let only_identity = PairingProof {
+        dilithium_signature: forged.dilithium_signature,
+        ..genuine.clone()
+    };
+    let only_dilithium = PairingProof {
+        identity_signature: forged.identity_signature,
+        ..genuine.clone()
+    };
+    let truncated = PairingProof {
+        identity_signature: genuine.identity_signature[1..].to_vec(),
+        dilithium_signature: genuine.dilithium_signature[1..].to_vec(),
+    };
+    for proof in [only_identity, only_dilithium, truncated] {
+        assert!(!statement.is_proven_by(&proof));
+    }
+
+    let broken_keys = PairingKeys {
+        identity: vec![5; 3],
+        dilithium: vec![5; 3],
+    };
+    let other_statements = [
+        PairingStatement {
+            step: PairingStep::CodeAcceptance,
+            ..statement
+        },
+        PairingStatement {
+            signer_peer_id: "mallory",
+            ..statement
+        },
+        PairingStatement {
+            signer: &broken_keys,
+            ..statement
+        },
+        PairingStatement {
+            other: &alice_keys,
+            ..statement
+        },
+        PairingStatement {
+            transcript: [2; 32],
+            ..statement
+        },
+    ];
+    for other in other_statements {
+        assert!(!other.is_proven_by(&genuine));
+    }
+}
+
+#[tokio::test]
+async fn reply_from_an_older_version_is_ignored() {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, "ltc_old_alice").await;
+    let bob = make_peer(&env, "ltc_old_bob").await;
+    let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
+        .await
+        .unwrap();
+
+    let reply = contact_reply(&bob, &alice, state.payload_id).await;
+    let old_format = bincode::serialize(&(1u32, &reply.response)).unwrap();
+    let (swarm, mut cmd_rx, event_tx, _event_rx) = channels();
+    let (chunk_tx, _chunk_rx) = mpsc::channel(1);
+    handle_incoming(
+        sender(&reply),
+        old_format,
+        alice.clone(),
+        env.data_dir(),
+        &swarm,
+        &event_tx,
+        &chunk_tx,
+    )
+    .await
+    .unwrap();
+
+    assert!(cmd_rx.try_recv().is_err());
+    assert!(!contact_saved(&alice, &reply).await);
+
+    let number = |wire: WireMessage| bincode::serialize(&wire).unwrap()[0];
+    let rejected = WireMessage::ContactRejected {
+        payload_id: state.payload_id,
+        reason: FcRejectReason::Unknown,
+    };
+    assert_eq!(number(WireMessage::Encrypted(vec![])), 0);
+    assert_eq!(number(WireMessage::Terminate), 3);
+    assert_eq!(number(rejected), 5);
+    assert_eq!(number(WireMessage::EncryptedOptional(vec![])), 6);
 }

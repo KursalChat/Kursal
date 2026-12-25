@@ -6,9 +6,12 @@ use crate::{
     contacts::Contact,
     crypto::{DEVICE_ID, PreKeyBundleData, mailbox_kem_decapsulate, session_initiate},
     dto::LtcStatusDto,
+    first_contact::proof::{
+        PairingKeys, PairingProof, PairingStatement, PairingStep, pairing_transcript,
+    },
     identity::UserId,
     messaging::{enums::MessageId, offline::new_offline_state},
-    network::swarm::SwarmCommand,
+    network::swarm::{SwarmCommand, SwarmHandle},
     storage::{
         Database, SharedDatabase, TABLE_SESSIONS, TABLE_SETTINGS, get_contact_terminated,
         get_timestamp_secs,
@@ -31,6 +34,7 @@ use zeroize::Zeroizing;
 pub mod ltc;
 pub mod nearby;
 pub mod otp;
+pub mod proof;
 
 const FC_REPLAY_CACHE_MAX: usize = 256;
 
@@ -116,6 +120,101 @@ pub struct ContactResponse {
     pub mailbox_ephemeral_pub: Vec<u8>,
 }
 
+impl ContactResponse {
+    fn responder(&self) -> Result<PairingKeys> {
+        let bundle = PreKeyBundleData::deserialize(&self.pre_key_bundle)?;
+        Ok(PairingKeys::remote(&bundle, &self.dilithium_pub_key))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ContactReply {
+    pub response: ContactResponse,
+    pub proof: PairingProof,
+}
+
+impl ContactReply {
+    pub(crate) fn sign(
+        response: ContactResponse,
+        publisher: &PairingKeys,
+        db: &Database,
+    ) -> Result<Self> {
+        let proof = PairingStatement {
+            step: PairingStep::CodeReply,
+            signer_peer_id: &response.peer_id,
+            signer: &response.responder()?,
+            other: publisher,
+            transcript: pairing_transcript(&response)?,
+        }
+        .sign(db)?;
+
+        Ok(Self { response, proof })
+    }
+
+    fn is_proven(&self, from: &PeerId, publisher: &PairingKeys) -> bool {
+        let (Ok(responder), Ok(transcript)) = (
+            self.response.responder(),
+            pairing_transcript(&self.response),
+        ) else {
+            return false;
+        };
+
+        self.response.peer_id == from.to_base58()
+            && PairingStatement {
+                step: PairingStep::CodeReply,
+                signer_peer_id: &self.response.peer_id,
+                signer: &responder,
+                other: publisher,
+                transcript,
+            }
+            .is_proven_by(&self.proof)
+    }
+
+    pub(crate) fn accept(&self, publisher_peer: &PeerId, db: &Database) -> Result<PairingProof> {
+        PairingStatement {
+            step: PairingStep::CodeAcceptance,
+            signer_peer_id: &publisher_peer.to_base58(),
+            signer: &PairingKeys::local(db)?,
+            other: &self.response.responder()?,
+            transcript: pairing_transcript(&self.response)?,
+        }
+        .sign(db)
+    }
+
+    pub(crate) fn check_answer(
+        &self,
+        answer: Option<FcAck>,
+        from: &PeerId,
+        publisher: &PairingKeys,
+    ) -> Result<()> {
+        let proof = match answer {
+            Some(Ok(proof)) => proof,
+            Some(Err(reason)) => {
+                log::warn!("[fc] publisher refused the handshake: {}", reason.as_str());
+                return Err(KursalError::Identity(reason.as_str().to_string()));
+            }
+            None => {
+                return Err(KursalError::Network(
+                    "No answer from the other device".to_string(),
+                ));
+            }
+        };
+
+        let acceptance = PairingStatement {
+            step: PairingStep::CodeAcceptance,
+            signer_peer_id: &from.to_base58(),
+            signer: publisher,
+            other: &self.response.responder()?,
+            transcript: pairing_transcript(&self.response)?,
+        };
+        if !acceptance.is_proven_by(&proof) {
+            log::warn!("[fc] {from} accepted without a valid proof");
+            return Err(KursalError::UnprovenPeer);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 enum HandshakeKind {
     Otp,
@@ -150,19 +249,23 @@ impl FcRejectReason {
 
 #[derive(Serialize, Deserialize)]
 pub enum WireMessage {
-    Encrypted(Vec<u8>),               // for normal encrypted libsignal
-    ContactResponse(ContactResponse), // for OTP / LTC handshake
+    Encrypted(Vec<u8>), // for normal encrypted libsignal
+    LegacyContactResponse,
     FileTransfer(FileTransferMessage),
     Terminate,
-    ContactAccepted(MessageId),
+    ContactAccepted {
+        payload_id: MessageId,
+        proof: PairingProof,
+    },
     ContactRejected {
         payload_id: MessageId,
         reason: FcRejectReason,
     },
     EncryptedOptional(Vec<u8>),
+    ContactReply(ContactReply), // for OTP / LTC handshake
 }
 
-pub type FcAck = std::result::Result<(), FcRejectReason>;
+pub type FcAck = std::result::Result<PairingProof, FcRejectReason>;
 
 type AckKey = ([u8; 16], PeerId);
 
@@ -196,7 +299,7 @@ pub(crate) fn register_ack_waiter(payload_id: MessageId, peer: PeerId) -> AckWai
 pub fn resolve_ack_waiter(from: PeerId, payload_id: MessageId, ack: FcAck) {
     let mut waiters = FC_ACK_WAITERS.lock_recover();
     let attempts = waiters.keys().filter(|(id, _)| *id == payload_id.0).count();
-    if attempts > 1 && ack == Err(FcRejectReason::InProgress) {
+    if attempts > 1 && matches!(ack, Err(FcRejectReason::InProgress)) {
         return;
     }
     if let Some(tx) = waiters.remove(&(payload_id.0, from)) {
@@ -237,24 +340,33 @@ pub fn make_username(peer_id: &str) -> String {
 
 pub async fn handle_fc_response(
     from: PeerId,
-    response: ContactResponse,
+    reply: ContactReply,
     db: SharedDatabase,
-    cmd_tx: &mpsc::Sender<SwarmCommand>,
+    swarm: &SwarmHandle,
     event_tx: &mpsc::Sender<AppEvent>,
 ) -> Result<()> {
-    let response_hash: [u8; 32] = Sha256::digest(bincode::serialize(&response)?).into();
-    let Some(_in_flight) = ResponseInFlight::begin(response_hash) else {
+    let cmd_tx = &swarm.cmd_tx;
+    let response = &reply.response;
+    let sign_acceptance = || {
+        Ok::<_, KursalError>(WireMessage::ContactAccepted {
+            payload_id: response.payload_id,
+            proof: reply.accept(&swarm.peer_id, &db)?,
+        })
+    };
+
+    let reply_hash: [u8; 32] =
+        Sha256::digest(bincode::serialize(&(from.to_bytes(), &reply))?).into();
+    let Some(_in_flight) = ResponseInFlight::begin(reply_hash) else {
         log::info!(
             "[fc] ignoring a repeated ContactResponse, the first one is still being handled"
         );
         return Ok(());
     };
-    if fc_replay_contains(&response_hash) {
+    if fc_replay_contains(&reply_hash) {
         log::warn!("[fc] ignoring replayed ContactResponse (seen recently)");
         let sender = Contact::find_by_peer_id(&db, &from.to_base58())?;
         if sender.is_some_and(|c| !get_contact_terminated(&db, &hex::encode(c.user_id.0))) {
-            let accepted = WireMessage::ContactAccepted(response.payload_id);
-            let _ = send_wire(accepted, from, cmd_tx).await;
+            let _ = send_wire(sign_acceptance()?, from, cmd_tx).await;
         }
         return Ok(());
     }
@@ -330,6 +442,17 @@ pub async fn handle_fc_response(
         return Ok(());
     };
 
+    if !reply.is_proven(&from, &PairingKeys::local(&db)?) {
+        log::warn!("[fc] refusing a ContactResponse that {from} could not prove");
+        let rejection = WireMessage::ContactRejected {
+            payload_id: response.payload_id,
+            reason: FcRejectReason::Unknown,
+        };
+        let _ = send_wire(rejection, from, cmd_tx).await;
+        return Ok(());
+    }
+    let acceptance = sign_acceptance()?;
+
     let bundle = PreKeyBundleData::deserialize(&response.pre_key_bundle)?;
     let identity_key_bytes = bundle.identity_key.public_key().serialize().to_vec();
 
@@ -350,12 +473,7 @@ pub async fn handle_fc_response(
         log::warn!(
             "[fc] ignoring ContactResponse for already-established contact {contact_hex} (replay or duplicate)"
         );
-        let _ = send_wire(
-            WireMessage::ContactAccepted(response.payload_id),
-            from,
-            cmd_tx,
-        )
-        .await;
+        let _ = send_wire(acceptance, from, cmd_tx).await;
         return Ok(());
     }
 
@@ -376,7 +494,7 @@ pub async fn handle_fc_response(
     let accepted = accept_contact_response(
         &db,
         handshake,
-        &response,
+        response,
         user_id,
         identity_key_bytes,
         peer_id,
@@ -403,14 +521,9 @@ pub async fn handle_fc_response(
             return outcome.map(|_| ());
         }
     };
-    fc_replay_remember(response_hash);
+    fc_replay_remember(reply_hash);
 
-    let _ = send_wire(
-        WireMessage::ContactAccepted(response.payload_id),
-        from,
-        cmd_tx,
-    )
-    .await;
+    let _ = send_wire(acceptance, from, cmd_tx).await;
 
     let _ =
         crate::api::handle_incoming::mark_terminated(&db, &contact.user_id, false, event_tx).await;

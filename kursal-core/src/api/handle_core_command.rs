@@ -214,11 +214,11 @@ pub async fn handle_core_command(
             method,
             reply,
         } => {
-            let (mdns_transport, bt_transport, cmd_tx) = {
+            let (mdns_transport, bt_transport, swarm) = {
                 let net = network.lock().await;
-                let cmd_tx = net.primary.cmd_tx.clone();
+                let swarm = net.primary.clone();
 
-                (net.mdns_transport.clone(), net.bt_transport.clone(), cmd_tx)
+                (net.mdns_transport.clone(), net.bt_transport.clone(), swarm)
             };
 
             let result = if method == "mdns" {
@@ -228,7 +228,7 @@ pub async fn handle_core_command(
                     &*mdns_transport,
                     db,
                     &app_event_tx,
-                    &cmd_tx,
+                    &swarm,
                 )
                 .await
             } else {
@@ -238,7 +238,7 @@ pub async fn handle_core_command(
                     &*bt_transport,
                     db,
                     &app_event_tx,
-                    &cmd_tx,
+                    &swarm,
                 )
                 .await
             };

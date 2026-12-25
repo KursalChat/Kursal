@@ -41,6 +41,7 @@ impl From<KursalError> for APIError {
                 StatusCode::BAD_REQUEST
             }
             KursalError::NotConnected => StatusCode::SERVICE_UNAVAILABLE,
+            KursalError::UnprovenPeer | KursalError::OutdatedPeer => StatusCode::BAD_GATEWAY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
 

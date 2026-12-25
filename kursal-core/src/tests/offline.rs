@@ -23,7 +23,7 @@ use crate::messaging::uploads::{UploadProgress, run_uploads};
 use crate::network::swarm::{SwarmCommand, is_peer_connected};
 use crate::storage::conversation::{list_pending_sync, set_pending_sync};
 use crate::storage::{SharedDatabase, TABLE_CONVERSATION, get_local_user_id, get_timestamp_secs};
-use crate::tests::TestEnv;
+use crate::tests::{TestEnv, ltc::fake_swarm};
 use libp2p::PeerId;
 use libsignal_protocol::ProtocolAddress;
 use std::cell::{Cell, RefCell};
@@ -802,7 +802,7 @@ impl Device {
             announcements[0].clone(),
             other.db.clone(),
             env.data_dir(),
-            &other.cmd_tx,
+            &fake_swarm(other.peer_id, other.cmd_tx.clone()),
             &event_tx,
             &chunk_tx,
         )

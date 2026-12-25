@@ -52,7 +52,10 @@ pub(super) async fn handle_bt_event(
                 .insert((peer_id, NearbyOrigin::Bluetooth), beacon);
         }
         BtEvent::Message { from_peer_id, msg } => {
-            let bt_transport = network.lock().await.bt_transport.clone();
+            let (bt_transport, swarm) = {
+                let net = network.lock().await;
+                (net.bt_transport.clone(), net.primary.clone())
+            };
 
             let sender = bt_transport
                 .pending_handshakes
@@ -82,7 +85,6 @@ pub(super) async fn handle_bt_event(
 
                         let db_clone = db.clone();
                         let event_tx_clone = app_event_tx.clone();
-                        let cmd_tx = network.lock().await.primary.cmd_tx.clone();
                         let bt_arc = bt_transport.clone();
 
                         tokio::task::spawn_local(async move {
@@ -92,7 +94,7 @@ pub(super) async fn handle_bt_event(
                                 decision_rx,
                                 db_clone,
                                 &event_tx_clone,
-                                &cmd_tx,
+                                &swarm,
                             )
                             .await
                             {
@@ -298,9 +300,9 @@ pub(super) async fn handle_internal_network_event(
 
             match route {
                 NearbyRouteResult::NotNearby => {
-                    let (cmd_tx, chunk_tx) = {
+                    let (swarm, chunk_tx) = {
                         let net = network.lock().await;
-                        (net.primary.cmd_tx.clone(), net.chunk_tx.clone())
+                        (net.primary.clone(), net.chunk_tx.clone())
                     };
                     let db_clone = db.clone();
                     let app_event_tx_clone = app_event_tx.clone();
@@ -312,7 +314,7 @@ pub(super) async fn handle_internal_network_event(
                             data,
                             db_clone,
                             &app_data_dir_clone,
-                            &cmd_tx,
+                            &swarm,
                             &app_event_tx_clone,
                             &chunk_tx,
                         )
@@ -350,9 +352,11 @@ pub(super) async fn handle_internal_network_event(
 
                     let db_clone = db.clone();
                     let event_tx_clone = app_event_tx.clone();
-                    let cmd_tx = network.lock().await.primary.cmd_tx.clone();
+                    let (mdns_transport, swarm) = {
+                        let net = network.lock().await;
+                        (net.mdns_transport.clone(), net.primary.clone())
+                    };
 
-                    let mdns_transport = network.lock().await.mdns_transport.clone();
                     tokio::task::spawn_local(async move {
                         if let Err(e) = handle_nearby_request(
                             &peer_id,
@@ -360,7 +364,7 @@ pub(super) async fn handle_internal_network_event(
                             decision_rx,
                             db_clone,
                             &event_tx_clone,
-                            &cmd_tx,
+                            &swarm,
                         )
                         .await
                         {

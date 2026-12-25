@@ -20,7 +20,7 @@ use crate::{
         StoredMessage,
         enums::{DeliveryReceipt, Direction, FileCancel, KursalMessage, MessageId, MessageStatus},
     },
-    network::swarm::{MAX_MESSAGE_SIZE, NetworkEvent, SwarmCommand},
+    network::swarm::{MAX_MESSAGE_SIZE, NetworkEvent, SwarmCommand, SwarmHandle},
     storage::{
         SharedDatabase, TABLE_FILE_TRANSFERS,
         filetransfer::{
@@ -44,23 +44,28 @@ pub async fn handle_incoming(
     ciphertext: Vec<u8>,
     db: SharedDatabase,
     app_data_dir: &std::path::Path,
-    cmd_tx: &mpsc::Sender<SwarmCommand>,
+    swarm: &SwarmHandle,
     event_tx: &mpsc::Sender<AppEvent>,
     chunk_tx: &mpsc::Sender<(PeerId, FileTransferMessage)>,
 ) -> Result<()> {
+    let cmd_tx = &swarm.cmd_tx;
     let peer_id_str = from.to_base58();
 
     let encrypted_payload = match bincode::deserialize::<WireMessage>(&ciphertext) {
-        Ok(WireMessage::ContactResponse(response)) => {
-            let _ = handle_fc_response(from, response, db.clone(), cmd_tx, event_tx).await;
+        Ok(WireMessage::ContactReply(reply)) => {
+            let _ = handle_fc_response(from, reply, db.clone(), swarm, event_tx).await;
+            return Ok(());
+        }
+        Ok(WireMessage::LegacyContactResponse) => {
+            log::info!("[fc] ignoring a ContactResponse from an older version");
             return Ok(());
         }
         Ok(WireMessage::FileTransfer(chunk)) => {
             let _ = chunk_tx.send((from, chunk)).await;
             return Ok(());
         }
-        Ok(WireMessage::ContactAccepted(payload_id)) => {
-            resolve_ack_waiter(from, payload_id, Ok(()));
+        Ok(WireMessage::ContactAccepted { payload_id, proof }) => {
+            resolve_ack_waiter(from, payload_id, Ok(proof));
             return Ok(());
         }
         Ok(WireMessage::ContactRejected { payload_id, reason }) => {

@@ -1,12 +1,16 @@
+use crate::contacts::Contact;
 use crate::crypto::stream::stream_decrypt;
-use crate::first_contact::ContactResponse;
+use crate::first_contact::{ContactResponse, WireMessage, resolve_ack_waiter};
 use crate::messaging::enums::MessageId;
 use crate::network::swarm::SwarmCommand;
 use crate::storage::{
-    TABLE_KYBER_PRE_KEYS, TABLE_PRE_KEYS, TABLE_SIGNED_PRE_KEYS, get_dilithium_pub,
+    TABLE_KYBER_PRE_KEYS, TABLE_PRE_KEYS, TABLE_SESSIONS, TABLE_SIGNED_PRE_KEYS, get_dilithium_pub,
     get_timestamp_secs,
 };
-use crate::tests::{TestEnv, ltc::fake_swarm};
+use crate::tests::{
+    TestEnv,
+    ltc::{answer_as, fake_swarm, sent_reply, signed_reply},
+};
 use crate::{
     KursalError,
     crypto::{
@@ -16,7 +20,7 @@ use crate::{
     },
     first_contact::{
         handle_fc_response,
-        otp::{otp_to_keys, publish_otp},
+        otp::{fetch_otp, otp_to_keys, publish_otp},
     },
     identity::generators::{generate_dilithium_keypair, generate_identity_keypair},
     storage::{Database, SharedDatabase, TABLE_SETTINGS},
@@ -134,30 +138,32 @@ async fn otp_response_ignored_after_consumed() {
     let mailbox_ephemeral_pub = mailbox_ephemeral.public_key.serialize().to_vec();
 
     // Build a fake valid OTPResponse from bob
+    let bob_peer = PeerId::random();
     let bob_bundle = PreKeyBundleData::build_pre_key_bundle(bob.clone())
         .await
         .unwrap();
     let response = ContactResponse {
         payload_id,
         pre_key_bundle: bob_bundle.serialize().unwrap(),
-        peer_id: "bob_peer_id".to_string(),
+        peer_id: bob_peer.to_base58(),
         dilithium_pub_key: get_dilithium_pub(&bob).unwrap(),
         relay_addresses: vec![],
         mailbox_kem_ct: vec![],
         mailbox_kem_prekey_id: 0,
         mailbox_ephemeral_pub,
     };
+    let reply = signed_reply(response, &bob, &db);
 
     // First call succeeds
-    let bob_peer = PeerId::random();
     let (cmd_tx, _cmd_rx) = mpsc::channel(8);
+    let swarm = fake_swarm(PeerId::random(), cmd_tx);
     let (event_tx, _event_rx) = mpsc::channel(8);
-    handle_fc_response(bob_peer, response.clone(), db.clone(), &cmd_tx, &event_tx)
+    handle_fc_response(bob_peer, reply.clone(), db.clone(), &swarm, &event_tx)
         .await
         .unwrap();
 
     // Second call should be silently ignored - otp_pending is now false
-    let result = handle_fc_response(bob_peer, response, db.clone(), &cmd_tx, &event_tx).await;
+    let result = handle_fc_response(bob_peer, reply, db.clone(), &swarm, &event_tx).await;
     assert!(result.is_ok());
 }
 
@@ -180,26 +186,27 @@ async fn otp_response_rejected_after_expiry() {
     let bob_bundle = PreKeyBundleData::build_pre_key_bundle(bob.clone())
         .await
         .unwrap();
+    let bob_peer = PeerId::random();
     let response = ContactResponse {
         payload_id,
         pre_key_bundle: bob_bundle.serialize().unwrap(),
-        peer_id: "bob_peer_id".to_string(),
+        peer_id: bob_peer.to_base58(),
         dilithium_pub_key: get_dilithium_pub(&bob).unwrap(),
         relay_addresses: vec![],
         mailbox_kem_ct: vec![],
         mailbox_kem_prekey_id: 0,
         mailbox_ephemeral_pub: vec![],
     };
+    let reply = signed_reply(response, &bob, &db);
     let (cmd_tx, _cmd_rx) = mpsc::channel(8);
+    let swarm = fake_swarm(PeerId::random(), cmd_tx);
     let (event_tx, _event_rx) = mpsc::channel(8);
-    let result =
-        handle_fc_response(PeerId::random(), response, db.clone(), &cmd_tx, &event_tx).await;
+    let result = handle_fc_response(bob_peer, reply, db.clone(), &swarm, &event_tx).await;
     assert!(result.is_ok()); // silently ignored... cant actually really test that lol
 }
 
 #[tokio::test]
 async fn otp_mailbox_chains_match_after_handshake() {
-    use crate::contacts::Contact;
     use crate::identity::UserId;
     use crate::messaging::offline::new_offline_state;
     use sha2::{Digest, Sha256};
@@ -249,28 +256,25 @@ async fn otp_mailbox_chains_match_after_handshake() {
         .await
         .unwrap();
     let bob_identity_pub = bob_bundle.identity_key.public_key().serialize().to_vec();
+    let bob_peer = PeerId::random();
     let response = ContactResponse {
         payload_id,
         pre_key_bundle: bob_bundle.serialize().unwrap(),
-        peer_id: "bob_peer_id".to_string(),
+        peer_id: bob_peer.to_base58(),
         dilithium_pub_key: get_dilithium_pub(&bob).unwrap(),
         relay_addresses: vec![],
         mailbox_kem_ct: vec![],
         mailbox_kem_prekey_id: 0,
         mailbox_ephemeral_pub: mailbox_ephemeral.public_key.serialize().to_vec(),
     };
+    let reply = signed_reply(response, &bob, &alice);
 
     let (cmd_tx, _cmd_rx) = mpsc::channel(8);
+    let swarm = fake_swarm(PeerId::random(), cmd_tx);
     let (event_tx, _event_rx) = mpsc::channel(8);
-    handle_fc_response(
-        PeerId::random(),
-        response,
-        alice.clone(),
-        &cmd_tx,
-        &event_tx,
-    )
-    .await
-    .unwrap();
+    handle_fc_response(bob_peer, reply, alice.clone(), &swarm, &event_tx)
+        .await
+        .unwrap();
 
     let bob_user_id = UserId(Sha256::digest(&bob_identity_pub).into());
     let alice_contact = Contact::load(&alice, &bob_user_id).unwrap().unwrap();
@@ -312,13 +316,13 @@ async fn otp_replayed_response_is_refused_as_already_used() {
         .unwrap();
     }
 
-    let make_response = |db: SharedDatabase, peer_id: String| async move {
+    let make_reply = async |db: SharedDatabase, peer_id: String| {
         let bundle = PreKeyBundleData::build_pre_key_bundle(db.clone())
             .await
             .unwrap();
         let mut rng = rand::rngs::OsRng.unwrap_err();
         let ephemeral = KeyPair::generate(&mut rng);
-        ContactResponse {
+        let response = ContactResponse {
             payload_id,
             pre_key_bundle: bundle.serialize().unwrap(),
             peer_id,
@@ -327,20 +331,22 @@ async fn otp_replayed_response_is_refused_as_already_used() {
             mailbox_kem_ct: vec![],
             mailbox_kem_prekey_id: 0,
             mailbox_ephemeral_pub: ephemeral.public_key.serialize().to_vec(),
-        }
+        };
+        signed_reply(response, &db, &alice)
     };
 
     let bob_peer = PeerId::random();
     let carol_peer = PeerId::random();
 
     let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+    let swarm = fake_swarm(PeerId::random(), cmd_tx);
     let (event_tx, mut event_rx) = mpsc::channel(16);
 
     handle_fc_response(
         bob_peer,
-        make_response(bob.clone(), bob_peer.to_base58()).await,
+        make_reply(bob.clone(), bob_peer.to_base58()).await,
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
@@ -364,9 +370,9 @@ async fn otp_replayed_response_is_refused_as_already_used() {
 
     handle_fc_response(
         carol_peer,
-        make_response(carol.clone(), carol_peer.to_base58()).await,
+        make_reply(carol.clone(), carol_peer.to_base58()).await,
         alice.clone(),
-        &cmd_tx,
+        &swarm,
         &event_tx,
     )
     .await
@@ -386,6 +392,94 @@ async fn otp_replayed_response_is_refused_as_already_used() {
         refusal,
         Some(crate::first_contact::FcRejectReason::AlreadyUsed)
     );
+}
+
+#[tokio::test]
+async fn otp_pairing_only_trusts_the_two_people_in_it() {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, "otp_pair_alice").await;
+    let bob = make_peer(&env, "otp_pair_bob").await;
+    let mallory = make_peer(&env, "otp_pair_mallory").await;
+    let (alice_peer, bob_peer) = (PeerId::random(), PeerId::random());
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+    let (sent_tx, mut sent) = mpsc::channel(16);
+    tokio::spawn(async move {
+        let mut record = Vec::new();
+        while let Some(cmd) = cmd_rx.recv().await {
+            match cmd {
+                SwarmCommand::GetConnectedPeerCount { reply_tx } => {
+                    let _ = reply_tx.send(1);
+                }
+                SwarmCommand::IsPeerConnected { reply_tx, .. } => {
+                    let _ = reply_tx.send(true);
+                }
+                SwarmCommand::GetListenAddresses { reply_tx } => {
+                    let _ = reply_tx.send(vec![]);
+                }
+                SwarmCommand::PublishDht {
+                    value, reply_tx, ..
+                } => {
+                    record = value;
+                    let _ = reply_tx.unwrap().send(true);
+                }
+                SwarmCommand::FetchDht { reply_tx, .. } => {
+                    let _ = reply_tx.send(record.clone()).await;
+                }
+                SwarmCommand::SendMessage { peer_id, data, .. } => {
+                    assert_eq!(peer_id, alice_peer);
+                    let _ = sent_tx.send(data).await;
+                }
+                SwarmCommand::SendIfConnected { data, .. } => {
+                    if let Ok(WireMessage::ContactAccepted { payload_id, proof }) =
+                        bincode::deserialize(&data)
+                    {
+                        resolve_ack_waiter(alice_peer, payload_id, Ok(proof));
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    let alice_swarm = fake_swarm(alice_peer, cmd_tx.clone());
+    let bob_swarm = fake_swarm(bob_peer, cmd_tx);
+    let (event_tx, _event_rx) = mpsc::channel(16);
+
+    publish_otp("code", alice.clone(), &alice_swarm)
+        .await
+        .unwrap();
+
+    let (fooled, bobs_reply) = tokio::join!(fetch_otp("code", bob.clone(), &bob_swarm), async {
+        let data = sent.recv().await.unwrap();
+        answer_as(&mallory, alice_peer, &data);
+        sent_reply(&data)
+    });
+    assert!(matches!(fooled, Err(KursalError::UnprovenPeer)));
+    assert!(Contact::load_all(&bob).unwrap().is_empty());
+    assert!(bob.raw_readall(TABLE_SESSIONS).unwrap().is_empty());
+
+    let mallory_peer = PeerId::random();
+    handle_fc_response(
+        mallory_peer,
+        bobs_reply,
+        alice.clone(),
+        &alice_swarm,
+        &event_tx,
+    )
+    .await
+    .unwrap();
+    assert!(Contact::load_all(&alice).unwrap().is_empty());
+
+    let (added, ()) = tokio::join!(fetch_otp("code", bob.clone(), &bob_swarm), async {
+        let reply = sent_reply(&sent.recv().await.unwrap());
+        handle_fc_response(bob_peer, reply, alice.clone(), &alice_swarm, &event_tx)
+            .await
+            .unwrap();
+    });
+    assert_eq!(added.unwrap().peer_id, alice_peer.to_base58());
+    let alices_contacts = Contact::load_all(&alice).unwrap();
+    assert_eq!(alices_contacts.len(), 1);
+    assert_eq!(alices_contacts[0].peer_id, bob_peer.to_base58());
 }
 
 #[tokio::test(start_paused = true)]

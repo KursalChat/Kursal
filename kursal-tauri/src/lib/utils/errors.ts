@@ -14,10 +14,16 @@ const KNOWN_CODES = new Set([
   'errors.identity',
   'errors.io',
   'errors.unstrippable_image',
+  'errors.unproven_peer',
+  'errors.outdated_peer',
   'errors.unknown',
 ]);
 
-const PRECISE_CODES = new Set(['errors.unstrippable_image']);
+const PRECISE_CODES = new Set([
+  'errors.unstrippable_image',
+  'errors.unproven_peer',
+  'errors.outdated_peer',
+]);
 
 export function parseError(e: unknown): AppError {
   if (e && typeof e === 'object' && 'code' in e && 'message' in e) {

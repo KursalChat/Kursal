@@ -7,11 +7,14 @@ use crate::{
         DEVICE_ID, PreKeyBundleData, mailbox_kem_decapsulate, mailbox_kem_encapsulate,
         session_initiate,
     },
-    first_contact::{already_a_contact, claim_new_contact, drop_half_open_session, make_username},
+    first_contact::{
+        already_a_contact, claim_new_contact, drop_half_open_session, make_username,
+        proof::{PairingKeys, PairingProof, PairingStatement, PairingStep, pairing_transcript},
+    },
     identity::UserId,
     messaging::offline::new_offline_state,
-    network::swarm::{SwarmCommand, get_listen_addrs},
-    storage::{SharedDatabase, get_dilithium_pub, get_timestamp_secs},
+    network::swarm::{SwarmCommand, SwarmHandle, get_listen_addrs},
+    storage::{SharedDatabase, get_timestamp_secs},
 };
 use libsignal_protocol::{
     KeyPair, KyberPreKeyId, KyberPreKeyStore, PreKeyStore, ProtocolAddress, PublicKey,
@@ -134,25 +137,35 @@ pub fn generate_session_name() -> Result<String> {
     Ok(result)
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub struct NearbyOffer {
+    pub bundle: Vec<u8>,
+    pub dilithium_pub: Vec<u8>,
+    pub relay_addresses: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct NearbyReply {
+    pub bundle: Vec<u8>,
+    pub dilithium_pub: Vec<u8>,
+    pub relay_addresses: Vec<String>,
+    pub mailbox_kem_ct: Vec<u8>,
+    pub mailbox_ephemeral_pub: Vec<u8>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum NearbyMessage {
     ConnectRequest {
         from_session_name: String,
     },
     ConnectDecline,
-    ConnectAccept {
-        bundle: Vec<u8>,
-        dilithium_pub: Vec<u8>,
-        relay_addresses: Vec<String>,
-    },
+    LegacyConnectAccept,
     BundleReply {
-        bundle: Vec<u8>,
-        dilithium_pub: Vec<u8>,
-        relay_addresses: Vec<String>,
-        mailbox_kem_ct: Vec<u8>,
-        mailbox_ephemeral_pub: Vec<u8>,
+        reply: NearbyReply,
+        proof: PairingProof,
     },
-    BundleAck,
+    BundleAck(PairingProof),
+    ConnectAccept(NearbyOffer),
 }
 
 impl NearbyMessage {
@@ -217,8 +230,9 @@ pub async fn handle_nearby_request(
     user_decision: oneshot::Receiver<bool>,
     db: SharedDatabase,
     event_tx: &mpsc::Sender<AppEvent>,
-    cmd_tx: &mpsc::Sender<SwarmCommand>,
+    swarm: &SwarmHandle,
 ) -> Result<()> {
+    let cmd_tx = &swarm.cmd_tx;
     let decision = match tokio::time::timeout(Duration::from_secs(300), user_decision).await {
         Ok(Ok(decision)) => decision,
         _ => {
@@ -250,39 +264,51 @@ pub async fn handle_nearby_request(
 
     let mut rx = transport.register_handshake(from_peer_id).await;
 
-    let dilithium_pub_key = get_dilithium_pub(&db)?;
+    let my_keys = PairingKeys::local(&db)?;
 
     let my_bundle = PreKeyBundleData::build_pre_key_bundle(db.clone()).await?;
     let mailbox_kem_prekey_id: u32 = my_bundle.kyber_pre_key_id.into();
     let mailbox_dh_prekey_id = my_bundle
         .pre_key_id
         .ok_or_else(|| KursalError::Crypto("Nearby bundle missing one-time prekey".to_string()))?;
-    let my_bundle_serialized = my_bundle.serialize()?;
+    let offer = NearbyOffer {
+        bundle: my_bundle.serialize()?,
+        dilithium_pub: my_keys.dilithium.clone(),
+        relay_addresses: get_listen_addrs(cmd_tx).await?,
+    };
 
     transport
-        .send(
-            from_peer_id,
-            NearbyMessage::ConnectAccept {
-                bundle: my_bundle_serialized,
-                dilithium_pub: dilithium_pub_key.clone(),
-                relay_addresses: get_listen_addrs(cmd_tx).await?,
-            },
-        )
+        .send(from_peer_id, NearbyMessage::ConnectAccept(offer.clone()))
         .await?;
 
     let reply = tokio::time::timeout(Duration::from_secs(30), rx.recv()).await;
     transport.unregister_handshake(from_peer_id).await;
 
     match reply {
-        Ok(Some(NearbyMessage::BundleReply {
-            bundle,
-            dilithium_pub,
-            relay_addresses,
-            mailbox_kem_ct,
-            mailbox_ephemeral_pub,
-        })) => {
-            let bundle = PreKeyBundleData::deserialize(&bundle)?;
-            let identity_pub_key = bundle.identity_key.public_key().serialize().to_vec();
+        Ok(Some(NearbyMessage::BundleReply { reply, proof })) => {
+            let bundle = PreKeyBundleData::deserialize(&reply.bundle)?;
+            let peer_keys = PairingKeys::remote(&bundle, &reply.dilithium_pub);
+            let transcript = pairing_transcript(&(&offer, &reply))?;
+
+            let claimed = PairingStatement {
+                step: PairingStep::NearbyReply,
+                signer_peer_id: from_peer_id,
+                signer: &peer_keys,
+                other: &my_keys,
+                transcript,
+            };
+            if !claimed.is_proven_by(&proof) {
+                return Err(KursalError::UnprovenPeer);
+            }
+            let ack = PairingStatement {
+                step: PairingStep::NearbyAcceptance,
+                signer_peer_id: &swarm.peer_id.to_base58(),
+                signer: &my_keys,
+                other: &peer_keys,
+                transcript,
+            }
+            .sign(&db)?;
+            let identity_pub_key = peer_keys.identity;
 
             let user_id = UserId(Sha256::digest(&identity_pub_key).into());
             let _claim = match claim_new_contact(&db, &user_id, from_peer_id) {
@@ -299,7 +325,7 @@ pub async fn handle_nearby_request(
             session_initiate(db.clone(), bundle, &address).await?;
 
             let result = async {
-                let pq_secret = if mailbox_kem_ct.is_empty() {
+                let pq_secret = if reply.mailbox_kem_ct.is_empty() {
                     Zeroizing::new(Vec::new())
                 } else {
                     let record = db
@@ -307,10 +333,10 @@ pub async fn handle_nearby_request(
                         .await
                         .ok_kursal(KursalError::Crypto)?;
                     let secret_key = record.secret_key().ok_kursal(KursalError::Crypto)?;
-                    mailbox_kem_decapsulate(&secret_key, &mailbox_kem_ct)?
+                    mailbox_kem_decapsulate(&secret_key, &reply.mailbox_kem_ct)?
                 };
 
-                if mailbox_ephemeral_pub.is_empty() {
+                if reply.mailbox_ephemeral_pub.is_empty() {
                     return Err(KursalError::Crypto(
                         "Nearby reply missing mailbox ephemeral".to_string(),
                     ));
@@ -319,7 +345,7 @@ pub async fn handle_nearby_request(
                     .get_pre_key(mailbox_dh_prekey_id)
                     .await
                     .ok_kursal(KursalError::Crypto)?;
-                let ephemeral_pub = PublicKey::deserialize(&mailbox_ephemeral_pub)
+                let ephemeral_pub = PublicKey::deserialize(&reply.mailbox_ephemeral_pub)
                     .ok_kursal(KursalError::Crypto)?;
                 let classical_secret = Zeroizing::new(
                     prekey_record
@@ -335,8 +361,8 @@ pub async fn handle_nearby_request(
                     display_name: make_username(from_peer_id),
                     avatar: None,
                     identity_pub_key: identity_pub_key.clone(),
-                    dilithium_pub_key: dilithium_pub.clone(),
-                    known_addresses: relay_addresses.clone(),
+                    dilithium_pub_key: reply.dilithium_pub.clone(),
+                    known_addresses: reply.relay_addresses.clone(),
                     verified: false,
                     profile_shared: false,
                     blocked: false,
@@ -351,7 +377,7 @@ pub async fn handle_nearby_request(
                 };
 
                 transport
-                    .send(from_peer_id, NearbyMessage::BundleAck)
+                    .send(from_peer_id, NearbyMessage::BundleAck(ack))
                     .await?;
                 contact.save(&db)?;
                 Ok::<_, KursalError>(contact)
@@ -395,8 +421,9 @@ pub async fn nearby_connect(
     transport: &dyn NearbyTransport,
     db: SharedDatabase,
     event_tx: &mpsc::Sender<AppEvent>,
-    cmd_tx: &mpsc::Sender<SwarmCommand>,
+    swarm: &SwarmHandle,
 ) -> Result<()> {
+    let cmd_tx = &swarm.cmd_tx;
     let now = get_timestamp_secs()?;
     let mut rx = transport.register_handshake(peer_id).await;
 
@@ -413,13 +440,10 @@ pub async fn nearby_connect(
     transport.unregister_handshake(peer_id).await;
 
     match reply {
-        Ok(Some(NearbyMessage::ConnectAccept {
-            bundle,
-            dilithium_pub,
-            relay_addresses,
-        })) => {
-            let bundle = PreKeyBundleData::deserialize(&bundle)?;
-            let identity_pub_key = bundle.identity_key.public_key().serialize().to_vec();
+        Ok(Some(NearbyMessage::ConnectAccept(offer))) => {
+            let bundle = PreKeyBundleData::deserialize(&offer.bundle)?;
+            let peer_keys = PairingKeys::remote(&bundle, &offer.dilithium_pub);
+            let identity_pub_key = peer_keys.identity.clone();
 
             let user_id = UserId(Sha256::digest(&identity_pub_key).into());
             let _claim = match claim_new_contact(&db, &user_id, peer_id) {
@@ -451,7 +475,7 @@ pub async fn nearby_connect(
                 let mailbox_ephemeral_pub = mailbox_ephemeral.public_key.serialize().to_vec();
 
                 let our_bundle = PreKeyBundleData::build_pre_key_bundle(db.clone()).await?;
-                let our_dilithium = get_dilithium_pub(&db)?;
+                let our_keys = PairingKeys::local(&db)?;
 
                 let contact = Contact {
                     user_id: user_id.clone(),
@@ -459,8 +483,8 @@ pub async fn nearby_connect(
                     display_name: make_username(peer_id),
                     avatar: None,
                     identity_pub_key: identity_pub_key.clone(),
-                    dilithium_pub_key: dilithium_pub.clone(),
-                    known_addresses: relay_addresses.clone(),
+                    dilithium_pub_key: offer.dilithium_pub.clone(),
+                    known_addresses: offer.relay_addresses.clone(),
                     verified: false,
                     profile_shared: false,
                     blocked: false,
@@ -474,15 +498,25 @@ pub async fn nearby_connect(
                     .await?,
                 };
 
-                let bundle_reply = NearbyMessage::BundleReply {
+                let reply = NearbyReply {
                     bundle: our_bundle.serialize()?,
-                    dilithium_pub: our_dilithium,
+                    dilithium_pub: our_keys.dilithium.clone(),
                     relay_addresses: get_listen_addrs(cmd_tx).await?,
                     mailbox_kem_ct,
                     mailbox_ephemeral_pub,
                 };
+                let transcript = pairing_transcript(&(&offer, &reply))?;
+                let proof = PairingStatement {
+                    step: PairingStep::NearbyReply,
+                    signer_peer_id: &swarm.peer_id.to_base58(),
+                    signer: &our_keys,
+                    other: &peer_keys,
+                    transcript,
+                }
+                .sign(&db)?;
 
                 let mut ack_rx = transport.register_handshake(peer_id).await;
+                let bundle_reply = NearbyMessage::BundleReply { reply, proof };
                 let ack = match transport.send(peer_id, bundle_reply).await {
                     Ok(()) => tokio::time::timeout(Duration::from_secs(30), ack_rx.recv()).await,
                     Err(err) => {
@@ -492,14 +526,25 @@ pub async fn nearby_connect(
                 };
                 transport.unregister_handshake(peer_id).await;
 
-                match ack {
-                    Ok(Some(NearbyMessage::BundleAck)) => {}
+                let proof = match ack {
+                    Ok(Some(NearbyMessage::BundleAck(proof))) => proof,
                     Ok(Some(NearbyMessage::ConnectDecline)) => return Err(already_a_contact()),
                     _ => {
                         return Err(KursalError::Network(
                             "Nearby peer did not confirm the contact".to_string(),
                         ));
                     }
+                };
+                let acceptance = PairingStatement {
+                    step: PairingStep::NearbyAcceptance,
+                    signer_peer_id: peer_id,
+                    signer: &peer_keys,
+                    other: &our_keys,
+                    transcript,
+                };
+                if !acceptance.is_proven_by(&proof) {
+                    log::warn!("[nearby] {peer_id} accepted without a valid proof");
+                    return Err(KursalError::UnprovenPeer);
                 }
 
                 contact.save(&db)?;
@@ -533,6 +578,10 @@ pub async fn nearby_connect(
                 .ok_kursal(KursalError::Network)?;
 
             Ok(())
+        }
+        Ok(Some(NearbyMessage::LegacyConnectAccept)) => {
+            log::warn!("[nearby] {peer_id} runs an older version");
+            Err(KursalError::OutdatedPeer)
         }
         Ok(Some(NearbyMessage::ConnectDecline)) => {
             Err(KursalError::Network(

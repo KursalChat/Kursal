@@ -45,6 +45,10 @@ pub enum KursalError {
     FileOfferNotFound,
     #[error("not connected to the network")]
     NotConnected,
+    #[error("the device that answered could not prove who it is")]
+    UnprovenPeer,
+    #[error("the other person needs to update Kursal")]
+    OutdatedPeer,
 
     // Typed external sources: just use `?`
     #[error("IO error: {0}")]
