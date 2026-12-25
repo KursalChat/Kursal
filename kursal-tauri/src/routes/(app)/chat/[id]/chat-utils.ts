@@ -475,3 +475,8 @@ export async function handleMarkdownClick(e: MouseEvent) {
     notifyError(err, 'chat.bubble.linkConfirm.error');
   }
 }
+
+export async function handleMarkdownAuxClick(e: MouseEvent) {
+  if (e.button !== 1 || !(e.target as Element | null)?.closest('a')) return;
+  await handleMarkdownClick(e);
+}

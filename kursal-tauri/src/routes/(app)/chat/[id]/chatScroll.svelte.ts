@@ -6,7 +6,7 @@ import { uiState } from '#lib/state/ui.svelte.js';
 import { appFocusState } from '#lib/state/appFocus.svelte.js';
 import * as haptics from '#lib/utils/haptics.js';
 import type { MessageResponse } from '#lib/types.js';
-import { handleMarkdownClick, handleMarkdownKeydown } from './chat-utils';
+import { handleMarkdownAuxClick, handleMarkdownClick, handleMarkdownKeydown } from './chat-utils';
 import type { ChatData } from './chatData.svelte';
 
 interface Place {
@@ -576,10 +576,13 @@ export class ChatScroll {
     const el = this.listEl;
     if (!el) return;
     const onClick = (e: MouseEvent) => void handleMarkdownClick(e);
+    const onAuxClick = (e: MouseEvent) => void handleMarkdownAuxClick(e);
     el.addEventListener('click', onClick);
+    el.addEventListener('auxclick', onAuxClick);
     el.addEventListener('keydown', handleMarkdownKeydown);
     return () => {
       el.removeEventListener('click', onClick);
+      el.removeEventListener('auxclick', onAuxClick);
       el.removeEventListener('keydown', handleMarkdownKeydown);
     };
   }

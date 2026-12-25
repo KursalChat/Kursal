@@ -14,7 +14,7 @@ use crate::{
     identity::UserId,
     messaging::{
         enums::KursalMessage,
-        offline::{deliver_queue_direct, maybe_flush, queue_for_offline},
+        offline::{QueueKind, deliver_queue_direct, maybe_flush, queue_for_offline},
     },
     network::{
         NetworkManager,
@@ -634,6 +634,7 @@ async fn queue_offline_ping(
     queue_for_offline(
         &contact.user_id,
         None,
+        QueueKind::Other,
         ciphertext,
         cmd_tx,
         db.clone(),

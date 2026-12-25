@@ -350,9 +350,117 @@ where
     Contact::update_if_exists(db, user_id, f)
 }
 
+#[derive(Clone, Copy)]
+pub enum QueueKind {
+    FirstSend,
+    FollowUp(MessageId),
+    Other,
+}
+
+#[derive(Default)]
+struct NeverSent {
+    messages: HashSet<MessageId>,
+    follow_ups: Vec<(MessageId, Vec<u8>)>,
+    dropped: HashSet<MessageId>,
+}
+
+static NEVER_SENT: LazyLock<StdMutex<HashMap<[u8; 32], NeverSent>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn mark_never_sent(
+    user_id: &UserId,
+    message_id: Option<MessageId>,
+    kind: QueueKind,
+    ciphertext: &[u8],
+) {
+    let mut map = NEVER_SENT.lock_recover();
+    let entry = map.entry(user_id.0).or_default();
+    match (kind, message_id) {
+        (QueueKind::FirstSend, Some(id)) => {
+            entry.messages.insert(id);
+        }
+        (QueueKind::FollowUp(target), _) if entry.messages.contains(&target) => {
+            entry.follow_ups.push((target, ciphertext.to_vec()));
+        }
+        _ => {}
+    }
+}
+
+fn is_never_sent(user_id: &UserId, message_id: &MessageId) -> bool {
+    NEVER_SENT
+        .lock_recover()
+        .get(&user_id.0)
+        .is_some_and(|entry| entry.messages.contains(message_id))
+}
+
+pub(crate) fn was_dropped_unsent(user_id: &UserId, message_id: &MessageId) -> bool {
+    NEVER_SENT
+        .lock_recover()
+        .get(&user_id.0)
+        .is_some_and(|entry| entry.dropped.contains(message_id))
+}
+
+pub(crate) fn forget_never_sent(user_id: &UserId, message_id: &MessageId) {
+    if let Some(entry) = NEVER_SENT.lock_recover().get_mut(&user_id.0) {
+        entry.messages.remove(message_id);
+        entry.follow_ups.retain(|(target, _)| target != message_id);
+    }
+}
+
+fn forget_all_never_sent(user_id: &UserId) {
+    if let Some(entry) = NEVER_SENT.lock_recover().get_mut(&user_id.0) {
+        entry.messages.clear();
+        entry.follow_ups.clear();
+    }
+}
+
+fn drop_from_queue(
+    contact: &mut Contact,
+    message_id: &MessageId,
+    db: &SharedDatabase,
+) -> Result<bool> {
+    let follow_ups: HashSet<Vec<u8>> = NEVER_SENT
+        .lock_recover()
+        .get(&contact.user_id.0)
+        .map(|entry| {
+            entry
+                .follow_ups
+                .iter()
+                .filter(|(target, _)| target == message_id)
+                .map(|(_, ciphertext)| ciphertext.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let queue = &mut contact.offline.send_queue;
+    if !queue
+        .iter()
+        .any(|q| q.message_id.as_ref() == Some(message_id))
+    {
+        return Ok(false);
+    }
+    queue.retain(|q| {
+        q.message_id.as_ref() != Some(message_id) && !follow_ups.contains(&q.ciphertext)
+    });
+    if queue.is_empty() {
+        contact.offline.queue_first_at = None;
+    }
+    contact.save_offline_if_exists(db)?;
+
+    if is_never_sent(&contact.user_id, message_id) {
+        forget_never_sent(&contact.user_id, message_id);
+        if let Some(entry) = NEVER_SENT.lock_recover().get_mut(&contact.user_id.0) {
+            entry.dropped.insert(*message_id);
+        }
+    }
+
+    Ok(true)
+}
+
 pub async fn queue_for_offline(
     user_id: &UserId,
     message_id: Option<MessageId>,
+    kind: QueueKind,
     dr_ct: Vec<u8>,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
@@ -368,9 +476,14 @@ pub async fn queue_for_offline(
 
     let lock = offline_lock_for(user_id);
     let _guard = lock.lock().await;
+    if let QueueKind::FollowUp(target) = kind
+        && was_dropped_unsent(user_id, &target)
+    {
+        return Ok(());
+    }
     let mut contact = Contact::load(&db, user_id)?
         .ok_or_else(|| KursalError::Storage("Contact not found".into()))?;
-    queue_for_offline_locked(&mut contact, message_id, dr_ct, cmd_tx, db, event_tx).await
+    queue_for_offline_locked(&mut contact, message_id, kind, dr_ct, cmd_tx, db, event_tx).await
 }
 
 pub async fn discard_queued(
@@ -385,22 +498,40 @@ pub async fn discard_queued(
         return Ok(false);
     };
 
-    let before = contact.offline.send_queue.len();
-    contact
-        .offline
-        .send_queue
-        .retain(|q| q.message_id.as_ref() != Some(message_id));
-    let dropped = before != contact.offline.send_queue.len();
+    drop_from_queue(&mut contact, message_id, db)
+}
 
-    if contact.offline.send_queue.is_empty() {
-        contact.offline.queue_first_at = None;
+pub async fn discard_never_sent(
+    db: &SharedDatabase,
+    user_id: &UserId,
+    message_id: &MessageId,
+    event_tx: Option<&Sender<AppEvent>>,
+) -> Result<bool> {
+    let lock = offline_lock_for(user_id);
+    let _guard = lock.lock().await;
+
+    if !is_never_sent(user_id, message_id) {
+        return Ok(false);
+    }
+    let Some(mut contact) = Contact::load(db, user_id)? else {
+        return Ok(false);
+    };
+    if !drop_from_queue(&mut contact, message_id, db)? {
+        return Ok(false);
     }
 
-    if dropped {
-        contact.save_offline_if_exists(db)?;
+    if contact.offline.send_queue.is_empty()
+        && let Some(tx) = event_tx
+    {
+        tx.send(AppEvent::OfflineQueueDrained {
+            contact_id: user_id.clone(),
+            finalized_deletes: take_finalized_deletes(db, user_id).await,
+        })
+        .await
+        .ok();
     }
 
-    Ok(dropped)
+    Ok(true)
 }
 
 pub async fn maybe_flush(
@@ -598,6 +729,7 @@ pub async fn deliver_queue_direct(
         let addresses = routable_multiaddrs(&contact.known_addresses)?;
         let queued = contact.offline.send_queue.len();
 
+        forget_all_never_sent(user_id);
         let mut sent = 0usize;
         for entry in &contact.offline.send_queue {
             let wire = WireMessage::Encrypted(entry.ciphertext.clone());
@@ -811,6 +943,7 @@ pub async fn move_to_mailbox_if_stuck(
     queue_for_offline(
         user_id,
         Some(*message_id),
+        QueueKind::Other,
         ciphertext,
         cmd_tx,
         db.clone(),
@@ -915,6 +1048,7 @@ pub async fn expire_and_fail(
 async fn queue_for_offline_locked(
     contact: &mut Contact,
     message_id: Option<MessageId>,
+    kind: QueueKind,
     dr_ct: Vec<u8>,
     cmd_tx: &Sender<SwarmCommand>,
     db: SharedDatabase,
@@ -926,7 +1060,7 @@ async fn queue_for_offline_locked(
     }
     contact.offline.send_queue.push(QueuedDr {
         message_id,
-        ciphertext: dr_ct,
+        ciphertext: dr_ct.clone(),
     });
     log::info!(
         "[offline] queued msg_id={:?} contact={} queue_len={}",
@@ -936,6 +1070,7 @@ async fn queue_for_offline_locked(
     );
 
     contact.save_offline_if_exists(&db)?;
+    mark_never_sent(&contact.user_id, message_id, kind, &dr_ct);
 
     maybe_flush_locked(contact, cmd_tx, db.clone(), event_tx).await?;
 
@@ -1086,6 +1221,7 @@ async fn flush_now_locked(
         let serialized_record = dht_record.serialize()?;
         new_bundle = Some((counter_to_use, tag, serialized_record.clone()));
 
+        forget_all_never_sent(&contact.user_id);
         contact.offline.send_queue.clear();
         contact.offline.queue_first_at = None;
         contact.offline.send_chain.zeroize();

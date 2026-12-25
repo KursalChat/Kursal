@@ -12,8 +12,8 @@ use crate::{
         stream::{stream_decrypt, stream_encrypt},
     },
     first_contact::{
-        ContactResponse, WireMessage, claim_new_contact, drop_half_open_session, forget_ack_waiter,
-        make_username, register_ack_waiter,
+        ContactResponse, WireMessage, claim_new_contact, drop_half_open_session, make_username,
+        register_ack_waiter,
     },
     identity::UserId,
     messaging::{enums::MessageId, offline::new_offline_state},
@@ -342,73 +342,8 @@ impl LtcState {
             let wire = WireMessage::ContactResponse(response);
             let response_bytes = bincode::serialize(&wire)?;
 
-            let tag = ltc_rendezvous_tag(&payload.payload_id, &payload.dilithium_pub_key);
-
-            // The rendezvous lookup runs alongside the first attempt
-            let attempt_fut = deliver_response(
-                &payload.peer_id,
-                &payload.relay_addresses,
-                payload.payload_id,
-                &response_bytes,
-                &swarm.cmd_tx,
-            );
-            let pointer_fut = fetch_ltc_pointer(
-                &tag,
-                &payload.dilithium_pub_key,
-                payload.payload_id,
-                &swarm.cmd_tx,
-            );
-            tokio::pin!(attempt_fut);
-            tokio::pin!(pointer_fut);
-
-            let mut cached_pointer: Option<Result<Option<LtcPointer>>> = None;
-            let attempt = loop {
-                tokio::select! {
-                    res = &mut attempt_fut => break res,
-                    ptr = &mut pointer_fut, if cached_pointer.is_none() => {
-                        cached_pointer = Some(ptr);
-                    }
-                }
-            };
-
-            let (peer_id, known_addresses) = match attempt {
-                Ok(()) => (payload.peer_id.clone(), payload.relay_addresses.clone()),
-                // The publisher answered and refused. Retrying finds the same answer.
-                Err(refused @ KursalError::Identity(_)) => return Err(refused),
-                Err(unreachable) => {
-                    let pointer = match cached_pointer {
-                        Some(ptr) => ptr,
-                        None => pointer_fut.await,
-                    };
-                    let Some(pointer) = pointer.ok().flatten() else {
-                        return Err(unreachable);
-                    };
-
-                    if pointer.peer_id == swarm.peer_id.to_base58() {
-                        return Err(KursalError::Network(
-                            "Cannot add yourself as a contact".to_string(),
-                        ));
-                    }
-                    Contact::check_peer_available(&db, &user_id, &pointer.peer_id)?;
-
-                    log::info!(
-                        "[ltc] {} unreachable, retrying at rendezvous peer {}",
-                        payload.peer_id,
-                        pointer.peer_id
-                    );
-
-                    deliver_response(
-                        &pointer.peer_id,
-                        &pointer.relay_addresses,
-                        payload.payload_id,
-                        &response_bytes,
-                        &swarm.cmd_tx,
-                    )
-                    .await?;
-
-                    (pointer.peer_id, pointer.relay_addresses)
-                }
-            };
+            let (peer_id, known_addresses) =
+                reach_publisher(&payload, &response_bytes, &user_id, &db, swarm).await?;
 
             let contact = Contact {
                 user_id: user_id.clone(),
@@ -547,6 +482,109 @@ impl LtcPayload {
     }
 }
 
+async fn reach_publisher(
+    payload: &LtcPayload,
+    response_bytes: &[u8],
+    user_id: &UserId,
+    db: &SharedDatabase,
+    swarm: &SwarmHandle,
+) -> Result<(String, Vec<String>)> {
+    let tag = ltc_rendezvous_tag(&payload.payload_id, &payload.dilithium_pub_key);
+    let via_card = || (payload.peer_id.clone(), payload.relay_addresses.clone());
+
+    let card_attempt = deliver_response(
+        &payload.peer_id,
+        &payload.relay_addresses,
+        payload.payload_id,
+        response_bytes,
+        &swarm.cmd_tx,
+    );
+    let pointer_lookup = fetch_ltc_pointer(
+        &tag,
+        &payload.dilithium_pub_key,
+        payload.payload_id,
+        &swarm.cmd_tx,
+    );
+    tokio::pin!(card_attempt, pointer_lookup);
+
+    let mut card_failure = None;
+    let pointer = tokio::select! {
+        biased;
+        res = &mut card_attempt => match res {
+            Ok(()) => return Ok(via_card()),
+            // The publisher answered and refused. Retrying finds the same answer.
+            Err(refused @ KursalError::Identity(_)) => return Err(refused),
+            Err(unreachable) => {
+                card_failure = Some(unreachable);
+                pointer_lookup.await
+            }
+        },
+        found = &mut pointer_lookup => found,
+    };
+
+    let Some(pointer) = pointer.ok().flatten() else {
+        return match card_failure {
+            Some(unreachable) => Err(unreachable),
+            None => card_attempt.await.map(|()| via_card()),
+        };
+    };
+
+    let usable = if pointer.peer_id == swarm.peer_id.to_base58() {
+        Err(KursalError::Network(
+            "Cannot add yourself as a contact".to_string(),
+        ))
+    } else {
+        Contact::check_peer_available(db, user_id, &pointer.peer_id)
+    };
+
+    if card_failure.is_none() && (usable.is_err() || pointer.peer_id == payload.peer_id) {
+        match card_attempt.as_mut().await {
+            Ok(()) => return Ok(via_card()),
+            Err(refused @ KursalError::Identity(_)) => return Err(refused),
+            Err(unreachable) => card_failure = Some(unreachable),
+        }
+    }
+    usable?;
+
+    log::info!(
+        "[ltc] no answer from {} yet, trying rendezvous peer {}",
+        payload.peer_id,
+        pointer.peer_id
+    );
+    let via_pointer = (pointer.peer_id.clone(), pointer.relay_addresses.clone());
+    let pointer_attempt = deliver_response(
+        &pointer.peer_id,
+        &pointer.relay_addresses,
+        payload.payload_id,
+        response_bytes,
+        &swarm.cmd_tx,
+    );
+    tokio::pin!(pointer_attempt);
+
+    if card_failure.is_some() {
+        return pointer_attempt.await.map(|()| via_pointer);
+    }
+
+    tokio::select! {
+        biased;
+        res = &mut card_attempt => match res {
+            Ok(()) => Ok(via_card()),
+            Err(refused @ KursalError::Identity(_)) => Err(refused),
+            Err(_) => pointer_attempt.await.map(|()| via_pointer),
+        },
+        res = &mut pointer_attempt => match res {
+            Ok(()) => Ok(via_pointer),
+            Err(failed) => card_attempt.await.map(|()| via_card()).map_err(|err| {
+                if matches!(failed, KursalError::Identity(_)) {
+                    failed
+                } else {
+                    err
+                }
+            }),
+        },
+    }
+}
+
 async fn deliver_response(
     peer_id: &str,
     addresses: &[String],
@@ -559,7 +597,7 @@ async fn deliver_response(
     let addresses = routable_multiaddrs(addresses)
         .map_err(|err| KursalError::Network(format!("Invalid addresses: {err}")))?;
 
-    let ack_rx = register_ack_waiter(payload_id, peer);
+    let waiter = register_ack_waiter(payload_id, peer);
 
     let sent = cmd_tx
         .send(SwarmCommand::SendMessage {
@@ -570,22 +608,18 @@ async fn deliver_response(
         .await;
 
     if sent.is_err() {
-        forget_ack_waiter(payload_id);
         return Err(KursalError::Network("Could not send response".to_string()));
     }
 
-    match tokio::time::timeout(Duration::from_secs(ACK_TIMEOUT_SECS), ack_rx).await {
-        Ok(Ok(Ok(()))) => Ok(()),
-        Ok(Ok(Err(reason))) => {
+    match waiter.answer(Duration::from_secs(ACK_TIMEOUT_SECS)).await {
+        Some(Ok(())) => Ok(()),
+        Some(Err(reason)) => {
             log::warn!("[ltc] publisher refused the handshake: {}", reason.as_str());
             Err(KursalError::Identity(reason.as_str().to_string()))
         }
-        _ => {
-            forget_ack_waiter(payload_id);
-            Err(KursalError::Network(
-                "No answer from the other device".to_string(),
-            ))
-        }
+        None => Err(KursalError::Network(
+            "No answer from the other device".to_string(),
+        )),
     }
 }
 

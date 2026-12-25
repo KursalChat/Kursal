@@ -37,6 +37,24 @@ pub fn init_dirs(app: &tauri::App) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "ios")]
+pub fn exclude_from_backup(dir: &std::path::Path) {
+    use objc2_foundation::{NSNumber, NSURL, NSURLIsExcludedFromBackupKey};
+
+    let Some(url) = NSURL::from_directory_path(dir) else {
+        log::error!("Could not exclude {} from backups: bad path", dir.display());
+        return;
+    };
+    let excluded = NSNumber::numberWithBool(true);
+    let result =
+        unsafe { url.setResourceValue_forKey_error(Some(&excluded), NSURLIsExcludedFromBackupKey) };
+
+    match result {
+        Ok(()) => log::info!("App data is excluded from backups"),
+        Err(err) => log::error!("Could not exclude {} from backups: {err}", dir.display()),
+    }
+}
+
 pub fn app_data_dir() -> Result<&'static PathBuf> {
     APP_DATA_DIR.get().ok_or(KursalError::Storage(
         "APP_DATA_DIR not initialized".to_string(),

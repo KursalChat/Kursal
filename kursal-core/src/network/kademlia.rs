@@ -1,9 +1,11 @@
-use crate::network::dht::DHTRecord;
-use libp2p::PeerId;
+use crate::network::{dht::DHTRecord, swarm::is_circuit};
 use libp2p::kad::store::RecordStore;
 use libp2p::kad::{ProviderRecord, Record, store::MemoryStore, store::MemoryStoreConfig};
+use libp2p::{Multiaddr, PeerId, StreamProtocol};
 use std::sync::{Arc, LazyLock};
 use tokio::sync::{Semaphore, mpsc};
+
+pub const KAD_PROTOCOL: StreamProtocol = StreamProtocol::new("/kursal/kad/1.0.0");
 
 pub const KAD_MAX_CLOCK_SKEW: u64 = 120;
 pub const KAD_MAX_PAYLOAD: usize = 128 * 1024;
@@ -17,6 +19,16 @@ const KAD_CONCURRENT_VALIDATIONS: usize = 4;
 
 static VALIDATION_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(KAD_CONCURRENT_VALIDATIONS)));
+
+pub fn dht_server_addresses(info: libp2p::identify::Info) -> Vec<Multiaddr> {
+    if !info.protocols.contains(&KAD_PROTOCOL) {
+        return Vec::new();
+    }
+    info.listen_addrs
+        .into_iter()
+        .filter(|addr| !is_circuit(addr))
+        .collect()
+}
 
 pub fn spawn_record_validation(record: Record, validated_tx: mpsc::Sender<Record>) {
     let Ok(permit) = VALIDATION_SLOTS.clone().try_acquire_owned() else {

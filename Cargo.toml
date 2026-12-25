@@ -114,7 +114,6 @@ objc2-core-video = { version = "0.3.2", default-features = false }
 objc2-video-toolbox = { version = "0.3.2", default-features = false }
 objc2-call-kit = { version = "0.3.2", default-features = false }
 block2 = { version = "0.6.2", default-features = false }
-webview2-com = "0.39.1"
 windows = "0.62.2"
 ndk-context = "0.1.1"
 ndk = { version = "0.9.0", default-features = false }
@@ -312,6 +311,10 @@ boring-sys = { git = 'https://github.com/signalapp/boring', tag = "signal-v5.4.0
 # TODO: temporary fix while webrtc-audio-processing-sys uses a broken bindgen version on macOS 27
 bindgen = { git = "https://github.com/rust-lang/rust-bindgen", rev = "0acdfdd74054caec85a75ba20c7ac236f6ebd893" }
 ble-peripheral-rust = { path = "externals/ble-peripheral-rust" }
+
+# Unreleased 0.11.x fix: a dead UDP socket made quinn read in a loop. quinn-proto has to match.
+quinn = { git = "https://github.com/quinn-rs/quinn", rev = "c2a47f6d06447a997451568b90d5495c7e7bc3a9" }
+quinn-proto = { git = "https://github.com/quinn-rs/quinn", rev = "c2a47f6d06447a997451568b90d5495c7e7bc3a9" }
 
 [profile.dev.package.argon2]
 opt-level = 3

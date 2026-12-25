@@ -3,7 +3,7 @@ use crate::first_contact::ltc::LtcState;
 use crate::{
     KursalError,
     api::{
-        AppEvent, CoreCommand,
+        AppEvent, CoreCommand, delete_for_everyone,
         file_transfers::{
             FileIncomingEntry, FileReceiveEntry, FileTransferEntry, all_chunks_received,
             apply_cancel, clear_transfer_cancelled, finalize_transfer, remove_contact_transfers,
@@ -22,9 +22,8 @@ use crate::{
     messaging::{
         StoredMessage,
         enums::{
-            FileAccept, FileCancel, FileOffer, KursalMessage, MessageDelete, MessageEdit,
-            MessageId, MessagePin, MessageStatus, ReactionAdd, ReactionRemove, ReadReceipt,
-            TextMessage,
+            FileAccept, FileCancel, FileOffer, KursalMessage, MessageEdit, MessageId, MessagePin,
+            MessageStatus, ReactionAdd, ReactionRemove, ReadReceipt, TextMessage,
         },
     },
     network::{
@@ -590,16 +589,16 @@ pub async fn handle_core_command(
                     .try_into()
                     .map_err(|_| KursalError::Crypto("Invalid message id length".to_string()))?;
 
-                let msg = KursalMessage::MessageDelete(MessageDelete {
-                    target_id: MessageId(message_id_bytes),
-                });
-
                 let cmd_tx = network.lock().await.primary.cmd_tx.clone();
 
-                let (_msg_id, queued_offline) =
-                    send_message_tracked(msg, &contact, db, &cmd_tx, Some(&app_event_tx)).await?;
-
-                Ok(queued_offline)
+                delete_for_everyone(
+                    &contact,
+                    MessageId(message_id_bytes),
+                    db,
+                    &cmd_tx,
+                    Some(&app_event_tx),
+                )
+                .await
             }
             .await;
 

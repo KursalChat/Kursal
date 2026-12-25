@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{LazyLock, Mutex as StdMutex};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
@@ -144,32 +145,42 @@ pub enum WireMessage {
 
 pub type FcAck = std::result::Result<(), FcRejectReason>;
 
-type AckWaiter = (PeerId, oneshot::Sender<FcAck>);
+type AckKey = ([u8; 16], PeerId);
 
-static FC_ACK_WAITERS: LazyLock<StdMutex<HashMap<[u8; 16], AckWaiter>>> =
+static FC_ACK_WAITERS: LazyLock<StdMutex<HashMap<AckKey, oneshot::Sender<FcAck>>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 
-pub fn register_ack_waiter(payload_id: MessageId, peer: PeerId) -> oneshot::Receiver<FcAck> {
-    let (tx, rx) = oneshot::channel();
-    FC_ACK_WAITERS
-        .lock_recover()
-        .insert(payload_id.0, (peer, tx));
-    rx
+pub(crate) struct AckWaiter {
+    key: AckKey,
+    rx: oneshot::Receiver<FcAck>,
 }
 
-pub fn forget_ack_waiter(payload_id: MessageId) {
-    FC_ACK_WAITERS.lock_recover().remove(&payload_id.0);
+impl AckWaiter {
+    pub(crate) async fn answer(mut self, wait: Duration) -> Option<FcAck> {
+        tokio::time::timeout(wait, &mut self.rx).await.ok()?.ok()
+    }
+}
+
+impl Drop for AckWaiter {
+    fn drop(&mut self) {
+        FC_ACK_WAITERS.lock_recover().remove(&self.key);
+    }
+}
+
+pub(crate) fn register_ack_waiter(payload_id: MessageId, peer: PeerId) -> AckWaiter {
+    let (tx, rx) = oneshot::channel();
+    let key = (payload_id.0, peer);
+    FC_ACK_WAITERS.lock_recover().insert(key, tx);
+    AckWaiter { key, rx }
 }
 
 pub fn resolve_ack_waiter(from: PeerId, payload_id: MessageId, ack: FcAck) {
     let mut waiters = FC_ACK_WAITERS.lock_recover();
-    if waiters
-        .get(&payload_id.0)
-        .is_none_or(|(peer, _)| *peer != from)
-    {
+    let attempts = waiters.keys().filter(|(id, _)| *id == payload_id.0).count();
+    if attempts > 1 && ack == Err(FcRejectReason::InProgress) {
         return;
     }
-    if let Some((_, tx)) = waiters.remove(&payload_id.0) {
+    if let Some(tx) = waiters.remove(&(payload_id.0, from)) {
         let _ = tx.send(ack);
     }
 }
@@ -215,6 +226,11 @@ pub async fn handle_fc_response(
     let response_hash: [u8; 32] = Sha256::digest(bincode::serialize(&response)?).into();
     if fc_replay_contains(&response_hash) {
         log::warn!("[fc] ignoring replayed ContactResponse (seen recently)");
+        let sender = Contact::find_by_peer_id(&db, &from.to_base58())?;
+        if sender.is_some_and(|c| !get_contact_terminated(&db, &hex::encode(c.user_id.0))) {
+            let accepted = WireMessage::ContactAccepted(response.payload_id);
+            let _ = send_wire(accepted, from, cmd_tx).await;
+        }
         return Ok(());
     }
 
@@ -362,6 +378,7 @@ pub async fn handle_fc_response(
             return outcome.map(|_| ());
         }
     };
+    fc_replay_remember(response_hash);
 
     let _ = send_wire(
         WireMessage::ContactAccepted(response.payload_id),
@@ -404,7 +421,6 @@ pub async fn handle_fc_response(
             .await;
     }
 
-    fc_replay_remember(response_hash);
     Ok(())
 }
 

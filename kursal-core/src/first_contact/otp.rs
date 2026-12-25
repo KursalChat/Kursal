@@ -7,8 +7,8 @@ use crate::{
         stream::{stream_decrypt, stream_encrypt},
     },
     first_contact::{
-        ContactResponse, WireMessage, claim_new_contact, drop_half_open_session, forget_ack_waiter,
-        make_username, register_ack_waiter,
+        ContactResponse, WireMessage, claim_new_contact, drop_half_open_session, make_username,
+        register_ack_waiter,
     },
     identity::UserId,
     messaging::{enums::MessageId, offline::new_offline_state},
@@ -325,7 +325,7 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
         let connected = is_peer_connected(&swarm.cmd_tx, publisher_peer).await;
         log::info!("[otp] sending ContactResponse to {publisher_peer} connected={connected}");
 
-        let ack_rx = register_ack_waiter(payload.payload_id, publisher_peer);
+        let waiter = register_ack_waiter(payload.payload_id, publisher_peer);
 
         let sent = swarm
             .cmd_tx
@@ -337,12 +337,11 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
             .await;
 
         if sent.is_err() {
-            forget_ack_waiter(payload.payload_id);
             return Err(KursalError::Network("Could not send response".to_string()));
         }
 
-        match tokio::time::timeout(Duration::from_secs(ACK_TIMEOUT_SECS), ack_rx).await {
-            Ok(Ok(Ok(()))) => {
+        match waiter.answer(Duration::from_secs(ACK_TIMEOUT_SECS)).await {
+            Some(Ok(())) => {
                 contact.save(&db)?;
                 let _ = swarm
                     .cmd_tx
@@ -352,16 +351,13 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
                     .await;
                 Ok(contact)
             }
-            Ok(Ok(Err(reason))) => {
+            Some(Err(reason)) => {
                 log::warn!("[otp] publisher refused the handshake: {}", reason.as_str());
                 Err(KursalError::Identity(reason.as_str().to_string()))
             }
-            _ => {
-                forget_ack_waiter(payload.payload_id);
-                Err(KursalError::Network(
-                    "No answer from the other device".to_string(),
-                ))
-            }
+            None => Err(KursalError::Network(
+                "No answer from the other device".to_string(),
+            )),
         }
     }
     .await;

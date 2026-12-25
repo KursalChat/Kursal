@@ -94,9 +94,11 @@ rust-ini = { workspace = true }
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-foundation = { workspace = true, features = [
     "std",
+    "NSError",
     "NSFileManager",
     "NSString",
     "NSURL",
+    "NSValue",
 ] }
 
 # Android
@@ -104,7 +106,3 @@ objc2-foundation = { workspace = true, features = [
 jni = { workspace = true }
 ndk-context = { workspace = true }
 rustls-platform-verifier = { workspace = true }
-
-# Windows
-[target.'cfg(target_os = "windows")'.dependencies]
-webview2-com = { workspace = true }

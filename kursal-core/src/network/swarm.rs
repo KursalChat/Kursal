@@ -6,7 +6,7 @@ use crate::{
     identity::TransportIdentity,
     network::{
         bootstrap::bootstrap_peers,
-        kademlia::{KAD_MAX_PACKET, KAD_VALIDATED_QUEUE, KursalKadStore},
+        kademlia::{KAD_MAX_PACKET, KAD_PROTOCOL, KAD_VALIDATED_QUEUE, KursalKadStore},
         limiter::{ConnectionLimiter, MAX_TRANSIENT_CONNECTIONS},
     },
     storage::RelayConfig,
@@ -356,7 +356,7 @@ impl SwarmHandle {
                 let relay = relay_client;
                 let dcutr = crate::network::dcutr_gate::DcutrGate::new(local_peer_id);
 
-                let mut kad_config = libp2p::kad::Config::new(StreamProtocol::new("/kursal/kad/1.0.0"));
+                let mut kad_config = libp2p::kad::Config::new(KAD_PROTOCOL);
                 kad_config.set_max_packet_size(KAD_MAX_PACKET);
                 kad_config.set_record_filtering(libp2p::kad::StoreInserts::FilterBoth);
                 kad_config.set_record_ttl(Some(Duration::from_secs(3 * 7 * 24 * 60 * 60))); // 3 weeks

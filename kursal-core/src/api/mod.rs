@@ -25,7 +25,7 @@ pub use handle_core_command::handle_core_command;
 pub use handle_incoming::handle_incoming;
 pub use poll_offline::{PollTrigger, poll_contact_offline};
 pub use profile_share::{resend_stale_profile, share_profile_with};
-pub use send_message::{send_message, send_message_tracked};
+pub use send_message::{delete_for_everyone, send_message, send_message_tracked};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum ConnectionStatus {

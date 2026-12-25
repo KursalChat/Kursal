@@ -1155,3 +1155,69 @@ async fn ltc_import_does_not_retry_after_a_rejection() {
     assert!(result.is_err());
     assert_eq!(seen.lock().unwrap().as_slice(), &[publisher.to_base58()]);
 }
+
+async fn import_with_one_live_peer(name: &str, card_is_live: bool) {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, &format!("{name}_alice")).await;
+    let bob = make_peer(&env, &format!("{name}_bob")).await;
+
+    let card = PeerId::random();
+    let rendezvous = PeerId::random();
+    let live = if card_is_live { card } else { rendezvous };
+
+    let payload = alice_ltc_payload(&alice, &card.to_base58()).await;
+    let payload_id = payload.payload_id;
+    let tag = ltc_rendezvous_tag(&payload_id, &payload.dilithium_pub_key);
+    let pointer = signed_pointer(
+        &alice,
+        &tag,
+        payload_id,
+        &rendezvous.to_base58(),
+        get_timestamp_secs().unwrap(),
+    )
+    .await;
+    let record = pointer_record(&tag, &pointer, &payload.dilithium_pub_key).await;
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+    tokio::spawn(async move {
+        let mut tried = Vec::new();
+        while let Some(cmd) = cmd_rx.recv().await {
+            match cmd {
+                SwarmCommand::GetListenAddresses { reply_tx } => {
+                    let _ = reply_tx.send(vec![]);
+                }
+                SwarmCommand::FetchDht { reply_tx, .. } => {
+                    let _ = reply_tx.send(record.clone()).await;
+                }
+                SwarmCommand::SendMessage { peer_id, .. } => {
+                    tried.push(peer_id);
+                    if tried == [card, rendezvous] {
+                        resolve_ack_waiter(live, payload_id, Err(FcRejectReason::InProgress));
+                        resolve_ack_waiter(live, payload_id, Ok(()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let contact = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        LtcState::import_ltc(payload, bob.clone(), &fake_swarm(PeerId::random(), cmd_tx)),
+    )
+    .await
+    .expect("the import waited for the silent peer")
+    .unwrap();
+
+    assert_eq!(contact.peer_id, live.to_base58());
+}
+
+#[tokio::test]
+async fn ltc_import_tries_the_rendezvous_peer_while_the_card_peer_is_silent() {
+    import_with_one_live_peer("ltc_race_moved", false).await;
+}
+
+#[tokio::test]
+async fn ltc_import_keeps_the_card_peer_when_the_pointer_is_stale() {
+    import_with_one_live_peer("ltc_race_stale", true).await;
+}

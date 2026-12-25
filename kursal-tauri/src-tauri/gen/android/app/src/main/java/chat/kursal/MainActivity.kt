@@ -3,6 +3,7 @@ package chat.kursal
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -61,6 +62,11 @@ class MainActivity : TauriActivity() {
     super.onStop()
     // A relaunch runs onStop then onStart at once, before startForeground could run.
     if (!isChangingConfigurations) P2pForegroundService.start(this)
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    webView?.settings?.textZoom = (100 * newConfig.fontScale).toInt()
   }
 
   // Android 15+ forces edge-to-edge and ignores all of this

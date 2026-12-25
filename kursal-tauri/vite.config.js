@@ -73,6 +73,13 @@ export default defineConfig(async ({ command }) => ({
     },
     fs: {
       allow: [repoRoot],
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem,key,p12,pfx,cer,der}',
+        '**/.git/**',
+        '**/private_keys/**',
+      ],
     },
   },
 }));

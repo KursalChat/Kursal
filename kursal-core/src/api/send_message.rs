@@ -1,15 +1,18 @@
 use crate::MapKursalResult;
 use crate::{
     KursalError, Result,
-    api::{AppEvent, message_apply::store_pin_record},
+    api::{AppEvent, file_transfers::remove_unsent_offer, message_apply::store_pin_record},
     contacts::Contact,
     crypto::{DEVICE_ID, messages::message_send},
     first_contact::WireMessage,
     identity::UserId,
     messaging::{
         StoredMessage, StoredReaction,
-        enums::{Direction, KursalMessage, MessageId, MessageStatus},
-        offline::queue_for_offline,
+        enums::{Direction, KursalMessage, MessageDelete, MessageId, MessageStatus},
+        offline::{
+            QueueKind, discard_never_sent, forget_never_sent, queue_for_offline, was_dropped_unsent,
+        },
+        pin_index_set,
     },
     network::swarm::{SwarmCommand, is_peer_connected, is_routable_multiaddr, routable_multiaddrs},
     storage::{SharedDatabase, get_local_user_id, get_timestamp_secs},
@@ -120,6 +123,19 @@ pub async fn send_message_tracked(
         }
     }
 
+    let mut queue_kind = match &content {
+        KursalMessage::FileCancel(cancel) => QueueKind::FollowUp(cancel.offer_id),
+        _ => content
+            .target_message_id()
+            .map_or(QueueKind::Other, QueueKind::FollowUp),
+    };
+    if let QueueKind::FollowUp(target) = queue_kind
+        && was_dropped_unsent(&contact.user_id, &target)
+    {
+        log::info!("[send] dropping kind={kind} (target was deleted before it was sent)");
+        return Ok((None, false));
+    }
+
     let ciphertext = message_send(db.clone(), &address, &serialized).await?;
     log::info!(
         "[send] encrypted kind={kind} msg_id={msg_id_dbg} dr_ct_len={}",
@@ -151,6 +167,9 @@ pub async fn send_message_tracked(
             content,
             KursalMessage::Text(_) | KursalMessage::FileOffer(_) | KursalMessage::CallRecord(_)
         ) {
+        if StoredMessage::load(&db, &contact.user_id, &id)?.is_none() {
+            queue_kind = QueueKind::FirstSend;
+        }
         let stored = StoredMessage {
             id,
             status: MessageStatus::Sending,
@@ -189,6 +208,9 @@ pub async fn send_message_tracked(
     };
 
     if deliver_direct {
+        if let Some(id) = msg_id {
+            forget_never_sent(&contact.user_id, &id);
+        }
         let wire = WireMessage::Encrypted(ciphertext.clone());
         cmd_tx
             .send(SwarmCommand::SendMessage {
@@ -207,6 +229,7 @@ pub async fn send_message_tracked(
         if let Err(err) = queue_for_offline(
             &contact.user_id,
             msg_id,
+            queue_kind,
             ciphertext.clone(),
             cmd_tx,
             db.clone(),
@@ -332,6 +355,32 @@ pub async fn send_message_tracked(
     }
 
     Ok((msg_id, queued_offline))
+}
+
+pub async fn delete_for_everyone(
+    contact: &Contact,
+    target_id: MessageId,
+    db: SharedDatabase,
+    cmd_tx: &mpsc::Sender<SwarmCommand>,
+    app_event_tx: Option<&mpsc::Sender<AppEvent>>,
+) -> Result<bool> {
+    if discard_never_sent(&db, &contact.user_id, &target_id, app_event_tx).await? {
+        log::info!(
+            "[send] deleted msg_id={} before it was sent, nothing to tell the peer",
+            hex::encode(target_id.0)
+        );
+        let _ = pin_index_set(&db, &contact.user_id, &target_id, false, 0);
+        StoredMessage::delete(&db, &contact.user_id, &target_id)?;
+        if let Err(err) = remove_unsent_offer(&db, &contact.user_id, &target_id) {
+            log::warn!("[send] could not clean up the unsent file offer: {err}");
+        }
+        return Ok(false);
+    }
+
+    let delete = KursalMessage::MessageDelete(MessageDelete { target_id });
+    send_message_tracked(delete, contact, db, cmd_tx, app_event_tx)
+        .await
+        .map(|(_, queued_offline)| queued_offline)
 }
 
 async fn ensure_connected_brief(

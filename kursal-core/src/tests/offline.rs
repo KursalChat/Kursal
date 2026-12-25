@@ -355,3 +355,128 @@ async fn direct_send_retries_pending_bundle_and_drains_queue_in_order() {
         ]
     );
 }
+
+#[tokio::test]
+async fn delete_reaches_the_peer_only_if_the_message_may_have() {
+    use crate::api::{delete_for_everyone, send_message_tracked};
+    use crate::contacts::Contact;
+    use crate::crypto::{DEVICE_ID, PreKeyBundleData, session_initiate};
+    use crate::messaging::enums::MessageEdit;
+    use crate::messaging::offline::{deliver_queue_direct, move_to_mailbox_if_stuck};
+    use crate::network::swarm::SwarmCommand;
+    use crate::storage::get_local_user_id;
+    use libp2p::PeerId;
+    use libsignal_protocol::ProtocolAddress;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use tokio::sync::mpsc;
+
+    let env = TestEnv::new();
+    let alice = crate::identity::init(&env.db_path("da"), &env.keychain_config(), env.data_dir())
+        .await
+        .unwrap();
+    let bob = crate::identity::init(&env.db_path("db"), &env.keychain_config(), env.data_dir())
+        .await
+        .unwrap();
+    let bob_id = get_local_user_id(&bob).unwrap();
+    let bob_addr = ProtocolAddress::new(hex::encode(bob_id.0), DEVICE_ID);
+    let bob_bundle = PreKeyBundleData::build_pre_key_bundle(bob).await.unwrap();
+    session_initiate(alice.clone(), bob_bundle, &bob_addr)
+        .await
+        .unwrap();
+
+    Contact {
+        user_id: bob_id.clone(),
+        display_name: "Bob".into(),
+        peer_id: PeerId::random().to_base58(),
+        avatar: None,
+        identity_pub_key: vec![],
+        dilithium_pub_key: vec![],
+        known_addresses: vec![],
+        verified: true,
+        profile_shared: false,
+        blocked: false,
+        created_at: 1,
+        offline: OfflineState::default(),
+    }
+    .save(&alice)
+    .unwrap();
+
+    let connected = Arc::new(AtomicBool::new(false));
+    let sent = Arc::new(AtomicUsize::new(0));
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+    let (swarm_connected, swarm_sent) = (connected.clone(), sent.clone());
+
+    let load = || Contact::load(&alice, &bob_id).unwrap().unwrap();
+    let text = |id: MessageId| {
+        KursalMessage::Text(TextMessage {
+            id,
+            content: "hi".into(),
+            timestamp: 100,
+            reply_to: None,
+        })
+    };
+    let edit = |target_id: MessageId| {
+        KursalMessage::MessageEdit(MessageEdit {
+            target_id,
+            edited_at: 101,
+            new_content: "hello".into(),
+        })
+    };
+    let send =
+        async |message| send_message_tracked(message, &load(), alice.clone(), &cmd_tx, None).await;
+    let delete =
+        async |target| delete_for_everyone(&load(), target, alice.clone(), &cmd_tx, None).await;
+    let stored = |id: &MessageId| StoredMessage::load(&alice, &bob_id, id).unwrap();
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::task::spawn_local(async move {
+                while let Some(cmd) = cmd_rx.recv().await {
+                    match cmd {
+                        SwarmCommand::IsPeerConnected { reply_tx, .. } => {
+                            let _ = reply_tx.send(swarm_connected.load(Ordering::SeqCst));
+                        }
+                        SwarmCommand::SendMessage { .. } => {
+                            swarm_sent.fetch_add(1, Ordering::SeqCst);
+                        }
+                        _ => {}
+                    }
+                }
+            });
+
+            let (never_sent, kept, maybe_sent) =
+                (MessageId::new(), MessageId::new(), MessageId::new());
+
+            assert!(send(text(never_sent)).await.unwrap().1);
+            assert!(send(edit(never_sent)).await.unwrap().1);
+            assert!(send(text(kept)).await.unwrap().1);
+            assert_eq!(load().offline.send_queue.len(), 3);
+
+            assert!(!delete(never_sent).await.unwrap());
+            assert!(stored(&never_sent).is_none());
+            let queue = load().offline.send_queue;
+            assert_eq!(queue.len(), 1);
+            assert_eq!(queue[0].message_id, Some(kept));
+
+            connected.store(true, Ordering::SeqCst);
+            send(edit(never_sent)).await.unwrap();
+            deliver_queue_direct(&bob_id, &cmd_tx, alice.clone(), None)
+                .await
+                .unwrap();
+            send(text(maybe_sent)).await.unwrap();
+            tokio::task::yield_now().await;
+            assert_eq!(sent.load(Ordering::SeqCst), 2);
+
+            connected.store(false, Ordering::SeqCst);
+            assert!(
+                move_to_mailbox_if_stuck(&bob_id, &maybe_sent, &cmd_tx, alice.clone(), None)
+                    .await
+                    .unwrap()
+            );
+            assert!(delete(maybe_sent).await.unwrap());
+            assert!(stored(&maybe_sent).is_none());
+            assert_eq!(load().offline.send_queue.len(), 2);
+        })
+        .await;
+}

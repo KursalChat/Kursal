@@ -8,7 +8,7 @@ use super::{
     },
     lock_peer_streams, prune_relay_candidates, relay_provider_key,
 };
-use crate::network::kademlia::spawn_record_validation;
+use crate::network::kademlia::{dht_server_addresses, spawn_record_validation};
 use libp2p::mdns;
 use libp2p::{
     Multiaddr, PeerId, Swarm,
@@ -190,7 +190,7 @@ pub(super) async fn handle_swarm_event(
                 info.listen_addrs
             );
 
-            for addr in info.listen_addrs {
+            for addr in dht_server_addresses(info) {
                 if !is_routable_multiaddr(&addr) {
                     log::trace!("[identify] skip unroutable {addr} from {peer_id}");
                     continue;

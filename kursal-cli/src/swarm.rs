@@ -10,13 +10,16 @@ use kursal_core::{
     KursalError, Result,
     network::{
         bootstrap::bootstrap_peers,
-        kademlia::{KAD_MAX_PACKET, KAD_VALIDATED_QUEUE, KursalKadStore, spawn_record_validation},
+        kademlia::{
+            KAD_MAX_PACKET, KAD_PROTOCOL, KAD_VALIDATED_QUEUE, KursalKadStore,
+            dht_server_addresses, spawn_record_validation,
+        },
         limiter::ConnectionLimiter,
         swarm::relay_provider_key,
     },
 };
 use libp2p::{
-    Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder,
+    Multiaddr, PeerId, Swarm, SwarmBuilder,
     dns::{ResolverConfig, ResolverOpts},
     futures::StreamExt,
     kad::store::RecordStore,
@@ -146,8 +149,7 @@ pub async fn spawn_relay_swarm(
                     },
                 );
 
-                let mut kad_config =
-                    libp2p::kad::Config::new(StreamProtocol::new("/kursal/kad/1.0.0"));
+                let mut kad_config = libp2p::kad::Config::new(KAD_PROTOCOL);
                 kad_config.set_max_packet_size(KAD_MAX_PACKET);
                 kad_config.set_record_filtering(libp2p::kad::StoreInserts::FilterBoth);
                 kad_config.set_record_ttl(Some(Duration::from_secs(3 * 7 * 24 * 60 * 60))); // 3 weeks
@@ -216,8 +218,11 @@ pub async fn spawn_relay_swarm(
     swarm.add_external_address(tcp_addr);
     swarm.add_external_address(quic_addr);
 
+    let mut permanent_nodes: HashSet<PeerId> = HashSet::new();
+
     for multiaddr in bootstrap_peers() {
         if let Some(Protocol::P2p(peer_id)) = multiaddr.iter().last() {
+            permanent_nodes.insert(peer_id);
             swarm
                 .behaviour_mut()
                 .kad
@@ -228,6 +233,7 @@ pub async fn spawn_relay_swarm(
 
     for multiaddr in &config.bootstrap_peers {
         if let Some(Protocol::P2p(peer_id)) = multiaddr.iter().last() {
+            permanent_nodes.insert(peer_id);
             swarm
                 .behaviour_mut()
                 .kad
@@ -273,7 +279,7 @@ pub async fn spawn_relay_swarm(
 
     loop {
         tokio::select! {
-            event = swarm.select_next_some() => handle_swarm_event(event, &mut swarm, &mut state, &validated_tx).await,
+            event = swarm.select_next_some() => handle_swarm_event(event, &mut swarm, &mut state, &validated_tx, &permanent_nodes).await,
             Some(record) = validated_rx.recv() => {
                 if let Err(err) = swarm.behaviour_mut().kad.store_mut().put(record) {
                     log::debug!("[kad] validated record not stored: {err:?}");
@@ -303,12 +309,13 @@ async fn handle_swarm_event(
     swarm: &mut Swarm<KursalBehaviour>,
     state: &mut RelayState,
     validated_tx: &mpsc::Sender<libp2p::kad::Record>,
+    permanent_nodes: &HashSet<PeerId>,
 ) {
     match event {
         SwarmEvent::Behaviour(KursalBehaviourEvent::Identify(
             libp2p::identify::Event::Received { peer_id, info, .. },
         )) => {
-            for addr in info.listen_addrs.clone() {
+            for addr in dht_server_addresses(info) {
                 swarm.behaviour_mut().kad.add_address(&peer_id, addr);
             }
         }
@@ -389,7 +396,15 @@ async fn handle_swarm_event(
             drop(health);
             state.publish();
         }
-        SwarmEvent::ConnectionClosed { .. } => {
+        SwarmEvent::ConnectionClosed {
+            peer_id,
+            num_established,
+            ..
+        } => {
+            if num_established == 0 && !permanent_nodes.contains(&peer_id) {
+                swarm.behaviour_mut().kad.remove_peer(&peer_id);
+            }
+
             state.snapshot.connections = state.snapshot.connections.saturating_sub(1);
 
             let total = state.snapshot.connections;

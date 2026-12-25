@@ -353,6 +353,14 @@ async fn dispatch_offline_kmessage(
         return Ok(());
     }
 
+    if !matches!(kmessage, KursalMessage::ContactTerminate)
+        && let Err(err) =
+            crate::api::handle_incoming::mark_terminated(&db, &contact.user_id, false, event_tx)
+                .await
+    {
+        log::warn!("[offline] could not clear the removed flag: {err}");
+    }
+
     let now = get_timestamp_secs()?;
 
     match kmessage {

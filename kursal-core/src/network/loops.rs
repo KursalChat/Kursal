@@ -22,16 +22,18 @@ use libp2p::PeerId;
 use std::{
     collections::{HashMap, HashSet},
     str::FromStr,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
-use tokio::sync::{Mutex, Notify, mpsc};
+use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 const OFFLINE_PERIODIC_POLL_SECS: u64 = 30 * 60;
 const OFFLINE_SWEEP_COOLDOWN_SECS: u64 = 10 * 60;
 const OFFLINE_MANUAL_SWEEP_COOLDOWN_SECS: u64 = 60;
 const OFFLINE_REPUBLISH_SECS: u64 = 3 * 60 * 60;
 const OFFLINE_POLL_STAGGER_MS: u64 = 1000;
+const OFFLINE_NO_PEERS_RETRY_SECS: u64 = 5;
+const RECONNECT_MIN_GAP_SECS: u64 = 5 * 60;
 const PRESENCE_DIAL_INTERVAL_SECS: u64 = 3 * 60;
 const PRESENCE_DIAL_MAX_BACKOFF_SECS: u64 = 30 * 60;
 const PRESENCE_DIAL_MAX_DOUBLINGS: u32 = 8;
@@ -41,6 +43,9 @@ const RELAY_DISCOVER_INTERVAL_SECS: u64 = 10 * 60;
 const PRESENCE_SYNC_INTERVAL_SECS: u64 = 10;
 const LTC_POINTER_STARTUP_DELAY_SECS: u64 = 10;
 const LTC_POINTER_REPUBLISH_SECS: u64 = 24 * 60 * 60;
+
+static OFFLINE_SINCE_BEFORE_RECONNECT: LazyLock<watch::Sender<u64>> =
+    LazyLock::new(|| watch::Sender::new(0));
 
 pub(super) async fn presence_sync_loop(
     db: SharedDatabase,
@@ -53,6 +58,8 @@ pub(super) async fn presence_sync_loop(
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let mut last_state: Option<(bool, usize)> = None;
+    let mut offline_since: Option<u64> = None;
+    let mut last_reconnect = 0u64;
 
     loop {
         let cmd_tx = network.lock().await.primary.cmd_tx.clone();
@@ -69,6 +76,17 @@ pub(super) async fn presence_sync_loop(
                 .send(AppEvent::NetworkOnline { online, peer_count })
                 .await
                 .ok();
+        }
+
+        let now = get_timestamp_secs().unwrap_or(0);
+        if !online {
+            offline_since.get_or_insert(now);
+        } else if let Some(since) = offline_since
+            && now.abs_diff(last_reconnect) >= RECONNECT_MIN_GAP_SECS
+        {
+            offline_since = None;
+            last_reconnect = now;
+            OFFLINE_SINCE_BEFORE_RECONNECT.send_replace(since);
         }
 
         let contacts = match Contact::routes(&db) {
@@ -205,6 +223,7 @@ impl DialBackoff {
 }
 
 pub(super) async fn presence_dial_loop(db: SharedDatabase, network: Arc<Mutex<NetworkManager>>) {
+    let mut reconnected = OFFLINE_SINCE_BEFORE_RECONNECT.subscribe();
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     let mut interval = tokio::time::interval(Duration::from_secs(PRESENCE_DIAL_INTERVAL_SECS));
@@ -264,7 +283,10 @@ pub(super) async fn presence_dial_loop(db: SharedDatabase, network: Arc<Mutex<Ne
 
         backoff.retain(|peer_id, _| roster.contains(peer_id));
 
-        interval.tick().await;
+        tokio::select! {
+            _ = interval.tick() => {}
+            Ok(()) = reconnected.changed() => backoff.clear(),
+        }
     }
 }
 
@@ -274,10 +296,29 @@ pub fn request_offline_sync() {
     OFFLINE_WAKE.notify_one();
 }
 
-async fn next_offline_round(interval: &mut tokio::time::Interval) -> bool {
-    tokio::select! {
-        _ = interval.tick() => false,
-        () = OFFLINE_WAKE.notified() => true,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OfflineRound {
+    Launch,
+    Periodic,
+    Manual,
+    Reconnect,
+}
+
+async fn next_offline_round(
+    interval: &mut tokio::time::Interval,
+    reconnected: &mut watch::Receiver<u64>,
+    last_check: u64,
+) -> OfflineRound {
+    loop {
+        tokio::select! {
+            _ = interval.tick() => return OfflineRound::Periodic,
+            () = OFFLINE_WAKE.notified() => return OfflineRound::Manual,
+            Ok(()) = reconnected.changed() => {
+                if *reconnected.borrow_and_update() >= last_check {
+                    return OfflineRound::Reconnect;
+                }
+            }
+        }
     }
 }
 
@@ -286,49 +327,58 @@ pub(super) async fn periodic_offline_poll(
     network: Arc<Mutex<NetworkManager>>,
     event_tx: mpsc::Sender<AppEvent>,
 ) {
+    let mut reconnected = OFFLINE_SINCE_BEFORE_RECONNECT.subscribe();
     let mut interval = tokio::time::interval(Duration::from_secs(OFFLINE_PERIODIC_POLL_SECS));
     interval.tick().await;
     tokio::time::sleep(Duration::from_secs(10)).await;
 
     let mut last_republish: Option<tokio::time::Instant> = None;
-    let mut manual = false;
+    let mut last_check = 0u64;
+    let mut round = OfflineRound::Launch;
 
     loop {
-        log::info!("[offline] periodic poll trigger manual={manual}");
-        let cmd_tx = network.lock().await.primary.cmd_tx.clone();
+        log::info!("[offline] poll trigger {round:?}");
+        let mut cmd_tx = network.lock().await.primary.cmd_tx.clone();
         if let Err(err) = cleanup_stale_transfers(db.clone(), STALE_TRANSFER_MAX_AGE_SECS).await {
             log::warn!("[file] stale transfer cleanup failed: {err}");
         }
 
-        if crate::network::swarm::get_connected_peer_count(&cmd_tx).await == 0 {
-            manual = next_offline_round(&mut interval).await;
-            continue;
+        while crate::network::swarm::get_connected_peer_count(&cmd_tx).await == 0 {
+            tokio::time::sleep(Duration::from_secs(OFFLINE_NO_PEERS_RETRY_SECS)).await;
+            cmd_tx = network.lock().await.primary.cmd_tx.clone();
+            interval.reset();
         }
 
         let contacts = match Contact::load_all(&db) {
             Ok(c) => c,
             Err(err) => {
                 log::warn!("[offline] periodic poll: load_all failed: {err}");
-                manual = next_offline_round(&mut interval).await;
+                round = next_offline_round(&mut interval, &mut reconnected, last_check).await;
                 continue;
             }
         };
 
         if contacts.is_empty() {
-            manual = next_offline_round(&mut interval).await;
+            round = next_offline_round(&mut interval, &mut reconnected, last_check).await;
             continue;
         }
 
         let now = get_timestamp_secs().unwrap_or(0);
         let last_sweep = get_last_offline_sweep(&db).unwrap_or(0);
-        let cooldown = if manual {
+        let cooldown = if round == OfflineRound::Manual {
             OFFLINE_MANUAL_SWEEP_COOLDOWN_SECS
         } else {
             OFFLINE_SWEEP_COOLDOWN_SECS
         };
-        let mailbox_sweep = now.saturating_sub(last_sweep) >= cooldown;
+        let full_round =
+            round != OfflineRound::Reconnect && now.saturating_sub(last_sweep) >= cooldown;
+        let mailbox_sweep = matches!(round, OfflineRound::Launch | OfflineRound::Reconnect)
+            || (full_round && now.saturating_sub(last_check) >= cooldown);
+        if mailbox_sweep {
+            last_check = now;
+        }
 
-        let do_republish = mailbox_sweep
+        let do_republish = full_round
             && last_republish
                 .map(|t| t.elapsed().as_secs() >= OFFLINE_REPUBLISH_SECS)
                 .unwrap_or(true);
@@ -376,8 +426,7 @@ pub(super) async fn periodic_offline_poll(
                 )
             });
 
-            if mailbox_sweep
-                && (!direct || do_republish)
+            if ((mailbox_sweep && !direct) || do_republish)
                 && let Err(err) = poll_contact_offline(
                     contact.user_id.clone(),
                     cmd_tx.clone(),
@@ -393,7 +442,7 @@ pub(super) async fn periodic_offline_poll(
             tokio::time::sleep(Duration::from_millis(OFFLINE_POLL_STAGGER_MS)).await;
         }
 
-        if mailbox_sweep && let Err(err) = set_last_offline_sweep(&db, now) {
+        if full_round && let Err(err) = set_last_offline_sweep(&db, now) {
             log::warn!("[offline] sweep timestamp not saved: {err}");
         }
 
@@ -401,7 +450,7 @@ pub(super) async fn periodic_offline_poll(
 
         let _ = event_tx.send(AppEvent::OfflineSync { active: false }).await;
 
-        manual = next_offline_round(&mut interval).await;
+        round = next_offline_round(&mut interval, &mut reconnected, last_check).await;
     }
 }
 

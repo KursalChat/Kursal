@@ -2,7 +2,7 @@ use crate::{
     KursalError, Result,
     api::{AppEvent, CoreCommand, send_message},
     contacts::Contact,
-    first_contact::nearby::{bluetooth::BTTransport, mdns::MdnsTransport},
+    first_contact::nearby::{NearbyTransport, bluetooth::BTTransport, mdns::MdnsTransport},
     identity::TransportIdentity,
     messaging::enums::{AddressAnnounce, KursalMessage},
     network::{
@@ -16,6 +16,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+
+const BT_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl NetworkManager {
     pub async fn start_rotation(
@@ -119,6 +121,12 @@ impl NetworkManager {
             self.primary.cmd_tx.clone(),
             self.my_beacon.clone(),
         ));
+        if tokio::time::timeout(BT_STOP_TIMEOUT, self.bt_transport.stop())
+            .await
+            .is_err()
+        {
+            log::warn!("[rotation] bluetooth stop timed out");
+        }
         self.bt_transport = Arc::new(BTTransport::new(
             self.primary.cmd_tx.clone(),
             self.my_beacon.clone(),

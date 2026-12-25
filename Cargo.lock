@@ -888,7 +888,6 @@ dependencies = [
  "objc2 0.5.3",
  "objc2-core-bluetooth 0.2.2",
  "objc2-foundation 0.2.2",
- "once_cell",
  "tokio",
  "uuid",
  "windows 0.57.0",
@@ -4412,7 +4411,6 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "tokio",
- "webview2-com",
 ]
 
 [[package]]
@@ -7406,8 +7404,7 @@ dependencies = [
 [[package]]
 name = "quinn"
 version = "0.11.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11"
+source = "git+https://github.com/quinn-rs/quinn?rev=c2a47f6d06447a997451568b90d5495c7e7bc3a9#c2a47f6d06447a997451568b90d5495c7e7bc3a9"
 dependencies = [
  "bytes",
  "cfg_aliases",
@@ -7427,8 +7424,7 @@ dependencies = [
 [[package]]
 name = "quinn-proto"
 version = "0.11.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
+source = "git+https://github.com/quinn-rs/quinn?rev=c2a47f6d06447a997451568b90d5495c7e7bc3a9#c2a47f6d06447a997451568b90d5495c7e7bc3a9"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -7451,8 +7447,7 @@ dependencies = [
 [[package]]
 name = "quinn-udp"
 version = "0.5.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016"
+source = "git+https://github.com/quinn-rs/quinn?rev=c2a47f6d06447a997451568b90d5495c7e7bc3a9#c2a47f6d06447a997451568b90d5495c7e7bc3a9"
 dependencies = [
  "cfg_aliases",
  "libc",

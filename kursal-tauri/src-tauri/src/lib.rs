@@ -19,7 +19,11 @@ use kursal_core::{
 use std::fs::remove_dir_all;
 use std::sync::Mutex as StdMutex;
 use std::{collections::HashMap, sync::Arc};
-use tauri::{Manager, async_runtime::block_on};
+use tauri::{
+    Manager,
+    async_runtime::block_on,
+    webview::{PermissionKind, PermissionResponse},
+};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tokio::sync::{Mutex, broadcast, mpsc};
 
@@ -42,6 +46,7 @@ pub mod dialog_bridge;
 pub mod dirs;
 pub mod error;
 pub mod file;
+pub mod navigation_guard;
 pub mod outgoing_sweep;
 pub mod share_intake;
 #[cfg(test)]
@@ -231,6 +236,13 @@ pub fn run() {
     }
 
     builder
+        .plugin(navigation_guard::init())
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::DisplayCapture => {
+                PermissionResponse::Deny
+            }
+            _ => PermissionResponse::Default,
+        })
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_opener::init())
@@ -270,6 +282,9 @@ pub fn run() {
 
             let app_data_dir = dirs::app_data_dir()?;
             log::info!("Directories initialized");
+
+            #[cfg(target_os = "ios")]
+            dirs::exclude_from_backup(app_data_dir);
 
             let db_path = app_data_dir.join(format!(
                 "{}.db",
@@ -407,40 +422,6 @@ pub fn run() {
             });
 
             app.manage(commands::NodeStatsState::default());
-
-            #[cfg(target_os = "windows")]
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.with_webview(|webview| unsafe {
-                    use webview2_com::Microsoft::Web::WebView2::Win32::{
-                        COREWEBVIEW2_PERMISSION_KIND,
-                        COREWEBVIEW2_PERMISSION_KIND_CAMERA,
-                        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
-                        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
-                    };
-                    use webview2_com::PermissionRequestedEventHandler;
-
-                    if let Ok(core) = webview.controller().CoreWebView2() {
-                        let mut token = std::mem::zeroed();
-                        let _ = core.add_PermissionRequested(
-                            &PermissionRequestedEventHandler::create(Box::new(
-                                move |_sender, args| {
-                                    if let Some(args) = args {
-                                        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-                                        args.PermissionKind(&mut kind)?;
-                                        if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA
-                                            || kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
-                                        {
-                                            args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
-                                        }
-                                    }
-                                    Ok(())
-                                },
-                            )),
-                            &mut token,
-                        );
-                    }
-                });
-            }
 
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {

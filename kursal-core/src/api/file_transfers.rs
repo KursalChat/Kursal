@@ -172,6 +172,31 @@ pub fn remove_outgoing_offer(app_data_dir: &Path, contact_hex: &str, offer_hex: 
     let _ = std::fs::remove_dir_all(dir);
 }
 
+pub(crate) fn remove_unsent_offer(
+    db: &SharedDatabase,
+    contact_id: &UserId,
+    offer_id: &MessageId,
+) -> Result<()> {
+    let contact_hex = hex::encode(contact_id.0);
+    let offer_hex = hex::encode(offer_id.0);
+    let key = format!("send:{contact_hex}:{offer_hex}");
+
+    let Some(bytes) = db.raw_read(TABLE_FILE_TRANSFERS, &key)? else {
+        return Ok(());
+    };
+    db.raw_delete(TABLE_FILE_TRANSFERS, &key)?;
+
+    let entry = FileTransferEntry::deserialize(&bytes)?;
+    let staged_dir = outgoing_offer_dir(Path::new(""), &contact_hex, &offer_hex);
+    if let Some(dir) = Path::new(&entry.path).parent()
+        && dir.ends_with(staged_dir)
+    {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    Ok(())
+}
+
 pub async fn cleanup_stale_transfers(db: SharedDatabase, max_age_secs: u64) -> Result<()> {
     let now = get_timestamp_secs()?;
 

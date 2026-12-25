@@ -12,7 +12,6 @@ use objc2_core_bluetooth::{
     CBPeripheralManager,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
-use once_cell::sync::OnceCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::thread;
@@ -47,26 +46,22 @@ pub(crate) enum ManagerEvent {
     },
 }
 
-static PERIPHERAL_THREAD: OnceCell<()> = OnceCell::new();
-
 // Handle Peripheral Manager and all communication in a separate thread
 pub fn run_peripheral_thread(sender: Sender<PeripheralEvent>, listener: Receiver<ManagerEvent>) {
-    PERIPHERAL_THREAD.get_or_init(|| {
-        thread::spawn(move || {
-            let runtime = match runtime::Builder::new_current_thread().enable_time().build() {
-                Ok(runtime) => runtime,
-                Err(err) => {
-                    log::error!("Failed to create runtime: {}", err);
-                    return;
-                }
-            };
-            runtime.block_on(async move {
-                let mut peripheral_manager = PeripheralManager::new(sender, listener);
-                loop {
-                    peripheral_manager.handle_event().await;
-                }
-            })
-        });
+    thread::spawn(move || {
+        let runtime = match runtime::Builder::new_current_thread().enable_time().build() {
+            Ok(runtime) => runtime,
+            Err(err) => {
+                log::error!("Failed to create runtime: {}", err);
+                return;
+            }
+        };
+        runtime.block_on(async move {
+            let mut peripheral_manager = PeripheralManager::new(sender, listener);
+            while let Some(event) = peripheral_manager.manager_event.recv().await {
+                peripheral_manager.handle_event(event).await;
+            }
+        })
     });
 }
 
@@ -82,12 +77,18 @@ impl PeripheralManager {
     fn new(sender_tx: mpsc::Sender<PeripheralEvent>, listener: Receiver<ManagerEvent>) -> Self {
         let delegate: Retained<PeripheralDelegate> = PeripheralDelegate::new(sender_tx);
         let label: &CStr = c"CBqueue";
-        let queue: *mut std::ffi::c_void = unsafe {
-            mac_utils::dispatch_queue_create(label.as_ptr(), mac_utils::DISPATCH_QUEUE_SERIAL)
+        let queue: Option<Retained<AnyObject>> = unsafe {
+            Retained::from_raw(
+                mac_utils::dispatch_queue_create(label.as_ptr(), mac_utils::DISPATCH_QUEUE_SERIAL)
+                    .cast(),
+            )
         };
-        let queue: *mut AnyObject = queue.cast();
         let peripheral_manager: Retained<CBPeripheralManager> = unsafe {
-            msg_send_id![CBPeripheralManager::alloc(), initWithDelegate: &**delegate, queue: queue]
+            msg_send_id![
+                CBPeripheralManager::alloc(),
+                initWithDelegate: &**delegate,
+                queue: queue.as_deref(),
+            ]
         };
 
         Self {
@@ -98,37 +99,35 @@ impl PeripheralManager {
         }
     }
 
-    async fn handle_event(&mut self) {
-        if let Some(event) = self.manager_event.recv().await {
-            let _ = match event {
-                ManagerEvent::IsPowered { responder } => {
-                    let _ = responder.send(Ok(self.is_powered()));
-                }
-                ManagerEvent::IsAdvertising { responder } => {
-                    let _ = responder.send(Ok(self.is_advertising()));
-                }
-                ManagerEvent::StartAdvertising {
-                    name,
-                    uuids,
-                    responder,
-                } => {
-                    let _ = responder.send(self.start_advertising(&name, &uuids).await);
-                }
-                ManagerEvent::StopAdvertising { responder } => {
-                    let _ = responder.send(Ok(self.stop_advertising()));
-                }
-                ManagerEvent::AddService { service, responder } => {
-                    let _ = responder.send(self.add_service(&service).await);
-                }
-                ManagerEvent::UpdateCharacteristic {
-                    characteristic,
-                    value,
-                    responder,
-                } => {
-                    let _ = responder.send(self.update_characteristic(characteristic, value).await);
-                }
-            };
-        }
+    async fn handle_event(&mut self, event: ManagerEvent) {
+        let _ = match event {
+            ManagerEvent::IsPowered { responder } => {
+                let _ = responder.send(Ok(self.is_powered()));
+            }
+            ManagerEvent::IsAdvertising { responder } => {
+                let _ = responder.send(Ok(self.is_advertising()));
+            }
+            ManagerEvent::StartAdvertising {
+                name,
+                uuids,
+                responder,
+            } => {
+                let _ = responder.send(self.start_advertising(&name, &uuids).await);
+            }
+            ManagerEvent::StopAdvertising { responder } => {
+                let _ = responder.send(Ok(self.stop_advertising()));
+            }
+            ManagerEvent::AddService { service, responder } => {
+                let _ = responder.send(self.add_service(&service).await);
+            }
+            ManagerEvent::UpdateCharacteristic {
+                characteristic,
+                value,
+                responder,
+            } => {
+                let _ = responder.send(self.update_characteristic(characteristic, value).await);
+            }
+        };
     }
 
     fn is_powered(self: &Self) -> bool {

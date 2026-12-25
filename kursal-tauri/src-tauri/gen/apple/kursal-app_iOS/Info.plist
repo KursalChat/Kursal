@@ -82,6 +82,8 @@
 	<string>Kursal uses your local network to discover nearby peers for direct, encrypted peer-to-peer messaging.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Kursal uses the microphone only during voice calls with your contacts.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Kursal adds a photo to your library when you choose to save it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Kursal needs access to your photos so you can pick a photo.</string>
 	<key>NSRequiresAquaSystemAppearance</key>
