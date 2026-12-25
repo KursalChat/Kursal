@@ -56,6 +56,7 @@ pub enum KursalMessage {
     CallRecord(CallRecordMessage),
     ReadReceipt(ReadReceipt),
     ContactTerminate,
+    MailboxPosition(MailboxPosition),
 }
 
 impl KursalMessage {
@@ -86,6 +87,7 @@ impl KursalMessage {
             KursalMessage::CallRecord(m) => Some(m.id),
             KursalMessage::ReadReceipt(_) => None,
             KursalMessage::ContactTerminate => None,
+            KursalMessage::MailboxPosition(_) => None,
         }
     }
 
@@ -119,6 +121,7 @@ impl KursalMessage {
             KursalMessage::CallRecord(_) => "CallRecord",
             KursalMessage::ReadReceipt(_) => "ReadReceipt",
             KursalMessage::ContactTerminate => "ContactTerminate",
+            KursalMessage::MailboxPosition(_) => "MailboxPosition",
         }
     }
 }
@@ -228,6 +231,11 @@ pub struct DeliveryReceipt {
 #[derive(Serialize, Deserialize)]
 pub struct ReadReceipt {
     pub message_ids: Vec<MessageId>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct MailboxPosition {
+    pub next_slot: u64,
 }
 
 #[derive(Serialize, Deserialize)]

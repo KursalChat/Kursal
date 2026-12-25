@@ -76,8 +76,12 @@ pub async fn send_message_tracked(
 
     let ephemeral = matches!(
         content,
-        KursalMessage::Typing | KursalMessage::CallSignal(_) | KursalMessage::ContactTerminate
+        KursalMessage::Typing
+            | KursalMessage::CallSignal(_)
+            | KursalMessage::ContactTerminate
+            | KursalMessage::MailboxPosition(_)
     );
+    let optional = matches!(content, KursalMessage::MailboxPosition(_));
 
     if contact.blocked {
         if ephemeral {
@@ -213,7 +217,11 @@ pub async fn send_message_tracked(
         if let Some(id) = msg_id {
             forget_never_sent(&contact.user_id, &id);
         }
-        let wire = WireMessage::Encrypted(ciphertext.clone());
+        let wire = if optional {
+            WireMessage::EncryptedOptional(ciphertext.clone())
+        } else {
+            WireMessage::Encrypted(ciphertext.clone())
+        };
         cmd_tx
             .send(SwarmCommand::SendMessage {
                 peer_id,

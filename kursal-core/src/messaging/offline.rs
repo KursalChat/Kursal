@@ -6,7 +6,7 @@ use crate::{
     crypto::{
         DEVICE_ID, derive_key_salt,
         messages::message_send,
-        offline_at, offline_ratchet_step, offline_tag, offline_wrapper,
+        offline_at, offline_next_chain, offline_ratchet_step, offline_tag, offline_wrapper,
         stream::{stream_decrypt, stream_encrypt},
     },
     first_contact::WireMessage,
@@ -18,7 +18,10 @@ use crate::{
     network::{
         dht::DHTRecord,
         kademlia::KAD_LONG_MAX_AGE,
-        swarm::{SwarmCommand, get_listen_addrs, is_peer_connected, routable_multiaddrs},
+        swarm::{
+            SwarmCommand, dht_put_was_stored, get_listen_addrs, is_peer_connected,
+            routable_multiaddrs,
+        },
     },
     storage::{SharedDatabase, TABLE_PENDING_ACK, WriteBatch, get_timestamp_secs},
     sync::LockExt,
@@ -35,7 +38,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex as TokioMutex, mpsc::Sender};
+use tokio::sync::{Mutex as TokioMutex, mpsc::Sender, oneshot};
 use zeroize::{Zeroize, Zeroizing};
 
 const OFFLINE_VERSION: u8 = 1u8;
@@ -45,6 +48,7 @@ pub const OFFLINE_FLUSH_SIZE_BYTES: usize = 50 * 1024;
 pub const OFFLINE_FLUSH_AGE_SECS: u64 = 15;
 pub const OFFLINE_FLUSH_COUNT: usize = 15;
 pub const MAX_SKIPPED_KEYS: usize = 64;
+pub const MAX_CATCH_UP_SLOTS: u64 = 1000;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct OfflineState {
@@ -161,15 +165,15 @@ pub fn recv_keys_at(state: &OfflineState, counter: u64) -> Result<Option<([u8; 3
 }
 
 fn step_recv(state: &mut OfflineState, cache: bool) -> Result<()> {
-    let (mk, next) = offline_ratchet_step(&state.recv_chain)?;
-    let mk = Zeroizing::new(mk);
     if cache {
+        let (tag, wrapper) = offline_at(&state.recv_chain, 0)?;
         state.skipped_keys.push(SkippedKey {
             counter: state.recv_counter,
-            tag: offline_tag(&mk)?,
-            wrapper: offline_wrapper(&mk)?,
+            tag,
+            wrapper,
         });
     }
+    let next = offline_next_chain(&state.recv_chain)?;
     state.recv_chain.zeroize();
     state.recv_chain = next;
     state.recv_counter += 1;
@@ -189,6 +193,23 @@ pub fn advance_recv_past(state: &mut OfflineState, processed_counter: u64) -> Re
         step_recv(state, cache)?;
     }
     trim_skipped(state);
+    Ok(())
+}
+
+pub fn catch_up_recv(state: &mut OfflineState, sender_next_slot: u64) -> Result<()> {
+    let furthest = state.recv_counter.saturating_add(MAX_CATCH_UP_SLOTS);
+    let target = sender_next_slot.min(furthest);
+    if target <= state.recv_counter {
+        return Ok(());
+    }
+
+    let first_kept = target.saturating_sub(MAX_SKIPPED_KEYS as u64);
+    while state.recv_counter < target {
+        let cache = state.recv_counter >= first_kept;
+        step_recv(state, cache)?;
+    }
+    trim_skipped(state);
+    state.recv_stuck_since = None;
     Ok(())
 }
 
@@ -570,14 +591,8 @@ pub async fn republish_pending(
     );
 
     for pending in &contact.offline.pending_bundles {
-        if let Err(err) = cmd_tx
-            .send(SwarmCommand::PublishDht {
-                key: pending.tag.to_vec(),
-                value: pending.bytes.clone(),
-                expires: Some(KAD_LONG_MAX_AGE),
-                reply_tx: None,
-            })
-            .await
+        if let Err(err) =
+            publish_upload(user_id, pending.tag, pending.bytes.clone(), cmd_tx, &db).await
         {
             log::warn!(
                 "[offline] republish PublishDht failed counter={} err={err}",
@@ -586,6 +601,48 @@ pub async fn republish_pending(
         }
     }
 
+    Ok(())
+}
+
+async fn publish_upload(
+    user_id: &UserId,
+    tag: [u8; 32],
+    bytes: Vec<u8>,
+    cmd_tx: &Sender<SwarmCommand>,
+    db: &SharedDatabase,
+) -> Result<()> {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    cmd_tx
+        .send(SwarmCommand::PublishDht {
+            key: tag.to_vec(),
+            value: bytes,
+            expires: Some(KAD_LONG_MAX_AGE),
+            reply_tx: Some(reply_tx),
+        })
+        .await
+        .ok_kursal(KursalError::Network)?;
+
+    let (user_id, db) = (user_id.clone(), db.clone());
+    tokio::task::spawn_local(async move {
+        if dht_put_was_stored(reply_rx).await
+            && let Err(err) = confirm_stored(&user_id, tag, &db).await
+        {
+            log::warn!("[offline] could not drop a finished upload: {err}");
+        }
+    });
+
+    Ok(())
+}
+
+async fn confirm_stored(user_id: &UserId, tag: [u8; 32], db: &SharedDatabase) -> Result<()> {
+    if completes_upload(&tag, UploadStep::Stored) {
+        update_offline(db, user_id, |o| {
+            o.pending_bundles
+                .retain(|b| b.tag != tag || !b.message_ids.is_empty());
+            Ok(())
+        })
+        .await?;
+    }
     Ok(())
 }
 
@@ -810,6 +867,25 @@ async fn take_finalized_deletes(db: &SharedDatabase, user_id: &UserId) -> Vec<Me
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UploadStep {
+    Stored,
+    Acknowledged,
+}
+
+static HALF_DONE_UPLOADS: LazyLock<StdMutex<HashMap<[u8; 32], UploadStep>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn completes_upload(tag: &[u8; 32], step: UploadStep) -> bool {
+    let mut half_done = HALF_DONE_UPLOADS.lock_recover();
+    if half_done.get(tag).is_some_and(|earlier| *earlier != step) {
+        half_done.remove(tag);
+        return true;
+    }
+    half_done.insert(*tag, step);
+    false
+}
+
 pub fn drop_acked_bundles(state: &mut OfflineState, message_id: &MessageId) -> bool {
     let mut touched = false;
     state.pending_bundles.retain_mut(|b| {
@@ -818,7 +894,7 @@ pub fn drop_acked_bundles(state: &mut OfflineState, message_id: &MessageId) -> b
         }
         touched = true;
         b.message_ids.retain(|id| id != message_id);
-        !b.message_ids.is_empty()
+        !(b.message_ids.is_empty() && completes_upload(&b.tag, UploadStep::Acknowledged))
     });
     touched
 }
@@ -1004,6 +1080,7 @@ pub async fn expire_and_fail(
         o.pending_bundles.retain(|b| {
             if now.saturating_sub(b.created_at) >= KAD_LONG_MAX_AGE {
                 ids.extend(b.message_ids.iter().copied());
+                HALF_DONE_UPLOADS.lock_recover().remove(&b.tag);
                 false
             } else {
                 true
@@ -1245,15 +1322,7 @@ async fn flush_now_locked(
             hex::encode(&tag[..8]),
             bytes.len()
         );
-        if let Err(err) = cmd_tx
-            .send(SwarmCommand::PublishDht {
-                key: tag.to_vec(),
-                value: bytes,
-                expires: Some(KAD_LONG_MAX_AGE),
-                reply_tx: None,
-            })
-            .await
-        {
+        if let Err(err) = publish_upload(&contact.user_id, tag, bytes, cmd_tx, &db).await {
             log::warn!("[offline] PublishDht channel send failed counter={counter} err={err}");
         }
     }

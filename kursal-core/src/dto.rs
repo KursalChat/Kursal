@@ -210,6 +210,7 @@ impl From<StoredMessage> for MessageResponse {
                 KursalMessage::CallRecord(_) => String::new(),
                 KursalMessage::ReadReceipt(_) => "[receipt]".to_string(),
                 KursalMessage::ContactTerminate => "[contact removed]".to_string(),
+                KursalMessage::MailboxPosition(_) => "[mailbox position]".to_string(),
             },
             status: match value.status {
                 MessageStatus::Delivered => "delivered".to_string(),

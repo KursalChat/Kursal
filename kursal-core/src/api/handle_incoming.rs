@@ -2,7 +2,7 @@ use crate::MapKursalResult;
 use crate::{
     KursalError, Result,
     api::{
-        AppEvent, apply_address_announce,
+        AppEvent, apply_address_announce, apply_mailbox_position,
         file_transfers::{
             FileIncomingEntry, FileTransferEntry, apply_cancel, clear_transfer_cancelled,
             spawn_send_file_chunks,
@@ -76,7 +76,7 @@ pub async fn handle_incoming(
             }
             return Ok(());
         }
-        Ok(WireMessage::Encrypted(data)) => data,
+        Ok(WireMessage::Encrypted(data) | WireMessage::EncryptedOptional(data)) => data,
         Err(_e) => {
             // log::debug!("Rejected invalid WireMessage from {}: {}", peer_id_str, e);
             return Ok(());
@@ -440,6 +440,10 @@ pub async fn handle_incoming(
                 Some(event_tx),
             )
             .await?;
+        }
+
+        KursalMessage::MailboxPosition(position) => {
+            apply_mailbox_position(&contact, position.next_slot, db, cmd_tx, event_tx).await?;
         }
         KursalMessage::CallRecord(_) | KursalMessage::ContactTerminate => {}
     }

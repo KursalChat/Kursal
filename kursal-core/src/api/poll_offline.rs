@@ -30,7 +30,7 @@ use crate::{
 use libp2p::PeerId;
 use libsignal_protocol::ProtocolAddress;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     sync::{LazyLock, Mutex as StdMutex},
     time::{Duration, Instant},
 };
@@ -46,6 +46,7 @@ pub const POLL_COOLDOWN_SECS: u64 = 120;
 pub enum PollTrigger {
     Periodic,
     Event,
+    CaughtUp,
 }
 
 async fn fetch_window(
@@ -100,8 +101,34 @@ async fn fetch_window(
     Ok(hits)
 }
 
-static POLLS_ACTIVE: LazyLock<StdMutex<HashSet<[u8; 32]>>> =
-    LazyLock::new(|| StdMutex::new(HashSet::new()));
+#[derive(Default)]
+struct ActivePoll {
+    repeat: bool,
+}
+
+static POLLS_ACTIVE: LazyLock<StdMutex<HashMap<[u8; 32], ActivePoll>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn begin_poll(contact_id: &UserId, trigger: PollTrigger) -> bool {
+    let mut active = POLLS_ACTIVE.lock_recover();
+    if let Some(running) = active.get_mut(&contact_id.0) {
+        running.repeat |= trigger == PollTrigger::CaughtUp;
+        return false;
+    }
+    active.insert(contact_id.0, ActivePoll::default());
+    true
+}
+
+fn end_poll_unless_repeated(contact_id: &UserId) -> bool {
+    let mut active = POLLS_ACTIVE.lock_recover();
+    if let Some(running) = active.get_mut(&contact_id.0)
+        && std::mem::take(&mut running.repeat)
+    {
+        return false;
+    }
+    active.remove(&contact_id.0);
+    true
+}
 
 static LAST_POLL: LazyLock<StdMutex<HashMap<[u8; 32], Instant>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
@@ -116,6 +143,7 @@ pub async fn poll_contact_offline(
     let trigger_name = match trigger {
         PollTrigger::Periodic => "periodic",
         PollTrigger::Event => "connection",
+        PollTrigger::CaughtUp => "caught-up",
     };
     let started = Instant::now();
     log::info!(
@@ -134,18 +162,22 @@ pub async fn poll_contact_offline(
         return Ok(());
     }
 
-    if !POLLS_ACTIVE.lock_recover().insert(contact_id.0) {
+    if !begin_poll(&contact_id, trigger) {
         log::debug!(
             "[offline] poll already running for {}",
             hex::encode(contact_id.0)
         );
         return Ok(());
     }
-    let result = poll_contact_offline_inner(&contact_id, &cmd_tx, &db, &event_tx).await;
-    LAST_POLL
-        .lock_recover()
-        .insert(contact_id.0, Instant::now());
-    POLLS_ACTIVE.lock_recover().remove(&contact_id.0);
+    let result = loop {
+        let result = poll_contact_offline_inner(&contact_id, &cmd_tx, &db, &event_tx).await;
+        LAST_POLL
+            .lock_recover()
+            .insert(contact_id.0, Instant::now());
+        if end_poll_unless_repeated(&contact_id) {
+            break result;
+        }
+    };
     log::info!(
         "[offline] poll finished trigger={} contact={} elapsed_ms={} result={}",
         trigger_name,
@@ -248,9 +280,10 @@ async fn poll_contact_offline_inner(
             scan_start = (scan_start + POLL_WINDOW).max(max_hit + 1);
         }
 
-        if !advanced && highest_hit.is_some_and(|h| h >= contact.offline.recv_counter) {
+        let is_ahead = |recv_counter| highest_hit.is_some_and(|h| h >= recv_counter);
+        if !advanced && is_ahead(contact.offline.recv_counter) {
             update_offline(db, contact_id, |o| {
-                if o.recv_stuck_since.is_none() {
+                if o.recv_stuck_since.is_none() && is_ahead(o.recv_counter) {
                     o.recv_stuck_since = Some(get_timestamp_secs()?);
                 }
                 Ok(())
@@ -560,7 +593,8 @@ async fn dispatch_offline_kmessage(
         | KursalMessage::CallSignal(_)
         | KursalMessage::FileAccept(_)
         | KursalMessage::CallRecord(_)
-        | KursalMessage::ReadReceipt(_) => {}
+        | KursalMessage::ReadReceipt(_)
+        | KursalMessage::MailboxPosition(_) => {}
     }
 
     Ok(())

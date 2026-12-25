@@ -217,9 +217,13 @@ pub fn derive_key_salt(secret: &[u8], salt: &[u8], derive_key: &[u8]) -> Result<
     Ok(key)
 }
 
+pub fn offline_next_chain(chain: &[u8; 32]) -> Result<[u8; 32]> {
+    derive_key(chain, b"kursal-offline-next")
+}
+
 pub fn offline_ratchet_step(chain: &[u8; 32]) -> Result<([u8; 32], [u8; 32])> {
     let mk = derive_key(chain, b"kursal-offline-msg")?;
-    let next = derive_key(chain, b"kursal-offline-next")?;
+    let next = offline_next_chain(chain)?;
     Ok((mk, next))
 }
 
@@ -234,7 +238,7 @@ pub fn offline_wrapper(mk: &[u8; 32]) -> Result<[u8; 32]> {
 pub fn offline_at(chain: &[u8; 32], steps: u64) -> Result<([u8; 32], [u8; 32])> {
     let mut c = Zeroizing::new(*chain);
     for _ in 0..steps {
-        *c = derive_key(&*c, b"kursal-offline-next")?;
+        *c = offline_next_chain(&c)?;
     }
     let (mk, _) = offline_ratchet_step(&c)?;
     let mk = Zeroizing::new(mk);

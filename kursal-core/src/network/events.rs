@@ -2,7 +2,8 @@ use crate::MapKursalResult;
 use crate::{
     KursalError, Result,
     api::{
-        AppEvent, ConnectionStatus, PollTrigger, handle_incoming, poll_contact_offline,
+        AppEvent, ConnectionStatus, PollTrigger, announce_mailbox_position,
+        forget_announced_position, handle_incoming, poll_contact_offline,
         poll_offline::POLL_COOLDOWN_SECS, resend_stale_profile,
     },
     contacts::Contact,
@@ -413,6 +414,16 @@ pub(super) async fn handle_internal_network_event(
                 let db_for_flush = db_clone.clone();
                 let event_tx_for_flush = app_event_tx.clone();
                 tokio::task::spawn_local(async move {
+                    if let Err(err) = announce_mailbox_position(
+                        &contact_id_for_flush,
+                        db_for_flush.clone(),
+                        &cmd_tx_for_flush,
+                    )
+                    .await
+                    {
+                        log::warn!("[offline] mailbox position not sent: {err}");
+                    }
+
                     match deliver_queue_direct(
                         &contact_id_for_flush,
                         &cmd_tx_for_flush,
@@ -580,6 +591,7 @@ pub(super) async fn handle_internal_network_event(
             let Ok(Some(contact)) = Contact::find_by_peer_id(db, &peer_id_str) else {
                 return;
             };
+            forget_announced_position(&contact.user_id);
 
             let cmd_tx = network.lock().await.primary.cmd_tx.clone();
 

@@ -1,13 +1,30 @@
+use crate::api::{PollTrigger, announce_mailbox_position, handle_incoming, poll_contact_offline};
+use crate::contacts::Contact;
+use crate::crypto::{
+    DEVICE_ID, PreKeyBundleData, messages::message_send, offline_at, offline_next_chain,
+    session_initiate,
+};
 use crate::dto::{MessageResponse, apply_offline_overlay};
-use crate::identity::UserId;
+use crate::first_contact::WireMessage;
+use crate::identity::{UserId, init_transport};
 use crate::messaging::StoredMessage;
 use crate::messaging::enums::{Direction, KursalMessage, MessageId, MessageStatus, TextMessage};
 use crate::messaging::offline::{
-    OfflineState, PendingBundle, QueuedDr, clear_pending_ack, drop_acked_bundles, list_pending_ack,
+    MAX_CATCH_UP_SLOTS, MAX_SKIPPED_KEYS, OfflineState, PendingBundle, QueueKind, QueuedDr,
+    ack_delivered, catch_up_recv, clear_pending_ack, drop_acked_bundles, flush_now,
+    list_pending_ack, queue_for_offline, recv_keys_at, republish_pending, update_offline,
     write_pending_ack,
 };
-use crate::storage::get_timestamp_secs;
+use crate::network::swarm::{SwarmCommand, is_peer_connected};
+use crate::storage::{SharedDatabase, get_local_user_id, get_timestamp_secs};
 use crate::tests::TestEnv;
+use libp2p::PeerId;
+use libsignal_protocol::ProtocolAddress;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
 
 fn text_stored(id: MessageId, dir: Direction, status: MessageStatus, ts: u64) -> StoredMessage {
     StoredMessage {
@@ -119,7 +136,7 @@ fn drop_acked_reports_touch() {
         message_ids: vec![id],
     });
     assert!(drop_acked_bundles(&mut st, &id));
-    assert!(st.pending_bundles.is_empty());
+    assert!(st.pending_bundles[0].message_ids.is_empty());
     assert!(!drop_acked_bundles(&mut st, &id));
 }
 
@@ -477,6 +494,371 @@ async fn delete_reaches_the_peer_only_if_the_message_may_have() {
             assert!(delete(maybe_sent).await.unwrap());
             assert!(stored(&maybe_sent).is_none());
             assert_eq!(load().offline.send_queue.len(), 2);
+        })
+        .await;
+}
+
+struct FakeDht {
+    records: RefCell<HashMap<Vec<u8>, Vec<u8>>>,
+    loses_uploads: Cell<bool>,
+    waiting_fetches: Cell<usize>,
+    answers_fetches: watch::Sender<bool>,
+}
+
+impl FakeDht {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            records: RefCell::default(),
+            loses_uploads: Cell::new(false),
+            waiting_fetches: Cell::new(0),
+            answers_fetches: watch::Sender::new(true),
+        })
+    }
+
+    fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        if self.loses_uploads.get() {
+            return false;
+        }
+        self.records.borrow_mut().insert(key, value);
+        true
+    }
+
+    async fn fetch(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.waiting_fetches.update(|n| n + 1);
+        let mut answers = self.answers_fetches.subscribe();
+        answers.wait_for(|answers| *answers).await.unwrap();
+        self.waiting_fetches.update(|n| n - 1);
+        self.records.borrow().get(key).cloned()
+    }
+}
+
+struct Device {
+    db: SharedDatabase,
+    user_id: UserId,
+    peer_id: PeerId,
+    cmd_tx: mpsc::Sender<SwarmCommand>,
+    sent: Rc<RefCell<Vec<Vec<u8>>>>,
+}
+
+impl Device {
+    async fn new(env: &TestEnv, name: &str, dht: &Rc<FakeDht>) -> Self {
+        let db = crate::identity::init(&env.db_path(name), &env.keychain_config(), env.data_dir())
+            .await
+            .unwrap();
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(64);
+        let sent: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+
+        let (dht, swarm_sent) = (dht.clone(), sent.clone());
+        tokio::task::spawn_local(async move {
+            while let Some(cmd) = cmd_rx.recv().await {
+                match cmd {
+                    SwarmCommand::IsPeerConnected { reply_tx, .. } => {
+                        let _ = reply_tx.send(true);
+                    }
+                    SwarmCommand::GetListenAddresses { reply_tx } => {
+                        let _ = reply_tx.send(vec![]);
+                    }
+                    SwarmCommand::SendMessage { data, .. } => swarm_sent.borrow_mut().push(data),
+                    SwarmCommand::PublishDht {
+                        key,
+                        value,
+                        reply_tx: Some(reply_tx),
+                        ..
+                    } => {
+                        let _ = reply_tx.send(dht.put(key, value));
+                    }
+                    SwarmCommand::FetchDht { key, reply_tx } => {
+                        let dht = dht.clone();
+                        tokio::task::spawn_local(async move {
+                            if let Some(record) = dht.fetch(&key).await {
+                                let _ = reply_tx.send(record).await;
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        Self {
+            user_id: get_local_user_id(&db).unwrap(),
+            peer_id: init_transport(&db).unwrap().peer_id,
+            db,
+            cmd_tx,
+            sent,
+        }
+    }
+
+    fn address(&self) -> ProtocolAddress {
+        ProtocolAddress::new(hex::encode(self.user_id.0), DEVICE_ID)
+    }
+
+    fn add_contact(&self, other: &Device) {
+        Contact {
+            user_id: other.user_id.clone(),
+            display_name: "Other".into(),
+            peer_id: other.peer_id.to_base58(),
+            avatar: None,
+            identity_pub_key: vec![],
+            dilithium_pub_key: vec![],
+            known_addresses: vec![],
+            verified: true,
+            profile_shared: false,
+            blocked: false,
+            created_at: 1,
+            offline: OfflineState {
+                send_chain: self.user_id.0,
+                recv_chain: other.user_id.0,
+                ..Default::default()
+            },
+        }
+        .save(&self.db)
+        .unwrap();
+    }
+
+    fn pending_slots(&self, other: &Device) -> Vec<u64> {
+        let contact = Contact::load(&self.db, &other.user_id).unwrap().unwrap();
+        let pending = &contact.offline.pending_bundles;
+        pending.iter().map(|upload| upload.counter).collect()
+    }
+
+    fn has_message(&self, other: &Device, id: &MessageId) -> bool {
+        StoredMessage::load(&self.db, &other.user_id, id)
+            .unwrap()
+            .is_some()
+    }
+
+    async fn upload(&self, other: &Device, message: KursalMessage) {
+        let plaintext = message.serialize().unwrap();
+        let ciphertext = message_send(self.db.clone(), &other.address(), &plaintext)
+            .await
+            .unwrap();
+        queue_for_offline(
+            &other.user_id,
+            message.message_id(),
+            QueueKind::Other,
+            ciphertext,
+            &self.cmd_tx,
+            self.db.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+        flush_now(&other.user_id, &self.cmd_tx, self.db.clone(), None)
+            .await
+            .unwrap();
+        self.handled_commands().await;
+    }
+
+    async fn republish(&self, other: &Device) {
+        republish_pending(&other.user_id, &self.cmd_tx, self.db.clone())
+            .await
+            .unwrap();
+        self.handled_commands().await;
+    }
+
+    async fn receive_ack(&self, other: &Device, id: &MessageId) {
+        let was_uploaded = ack_delivered(&other.user_id, id, &self.db).await.unwrap();
+        assert!(was_uploaded);
+    }
+
+    async fn handled_commands(&self) {
+        is_peer_connected(&self.cmd_tx, self.peer_id).await;
+    }
+
+    async fn lose_slots(&self, other: &Device, count: usize) {
+        update_offline(&self.db, &other.user_id, |o| {
+            for _ in 0..count {
+                o.send_chain = offline_next_chain(&o.send_chain)?;
+                o.send_counter += 1;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn poll(&self, other: &Device) {
+        let (event_tx, _event_rx) = mpsc::channel(64);
+        poll_contact_offline(
+            other.user_id.clone(),
+            self.cmd_tx.clone(),
+            self.db.clone(),
+            event_tx,
+            PollTrigger::Periodic,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn tell_position(&self, other: &Device, env: &TestEnv) {
+        self.sent.borrow_mut().clear();
+        for _two_connections in 0..2 {
+            announce_mailbox_position(&other.user_id, self.db.clone(), &self.cmd_tx)
+                .await
+                .unwrap();
+        }
+        let announcements = self.sent.take();
+        assert_eq!(announcements.len(), 1);
+        assert!(matches!(
+            bincode::deserialize(&announcements[0]).unwrap(),
+            WireMessage::EncryptedOptional(_)
+        ));
+
+        let (event_tx, _event_rx) = mpsc::channel(64);
+        let (chunk_tx, _chunk_rx) = mpsc::channel(1);
+        handle_incoming(
+            self.peer_id,
+            announcements[0].clone(),
+            other.db.clone(),
+            env.data_dir(),
+            &other.cmd_tx,
+            &event_tx,
+            &chunk_tx,
+        )
+        .await
+        .unwrap();
+    }
+}
+
+async fn paired_devices(env: &TestEnv, dht: &Rc<FakeDht>) -> (Device, Device) {
+    let alice = Device::new(env, "alice", dht).await;
+    let bob = Device::new(env, "bob", dht).await;
+    let bundle = PreKeyBundleData::build_pre_key_bundle(bob.db.clone())
+        .await
+        .unwrap();
+    session_initiate(alice.db.clone(), bundle, &bob.address())
+        .await
+        .unwrap();
+    alice.add_contact(&bob);
+    bob.add_contact(&alice);
+    (alice, bob)
+}
+
+fn text(id: MessageId) -> KursalMessage {
+    KursalMessage::Text(TextMessage {
+        id,
+        content: "hi".into(),
+        timestamp: 100,
+        reply_to: None,
+    })
+}
+
+async fn wait_until(condition: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !condition() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn receiver_catches_up_after_lost_uploads() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = TestEnv::new();
+            let dht = FakeDht::new();
+            let (alice, bob) = paired_devices(&env, &dht).await;
+            let (late, next) = (MessageId::new(), MessageId::new());
+
+            alice.lose_slots(&bob, 6).await;
+            dht.loses_uploads.set(true);
+            alice.upload(&bob, text(late)).await;
+            dht.loses_uploads.set(false);
+            alice.upload(&bob, text(next)).await;
+
+            dht.answers_fetches.send_replace(false);
+            let catch_up_during_poll = async {
+                wait_until(|| dht.waiting_fetches.get() > 0).await;
+                alice.tell_position(&bob, &env).await;
+                assert!(!bob.has_message(&alice, &next));
+                dht.answers_fetches.send_replace(true);
+            };
+            tokio::join!(bob.poll(&alice), catch_up_during_poll);
+            assert!(bob.has_message(&alice, &next));
+            assert!(!bob.has_message(&alice, &late));
+
+            alice.receive_ack(&bob, &late).await;
+            alice.receive_ack(&bob, &next).await;
+            wait_until(|| alice.pending_slots(&bob) == [6]).await;
+
+            alice.republish(&bob).await;
+            alice.lose_slots(&bob, 7).await;
+            alice.tell_position(&bob, &env).await;
+            assert!(bob.has_message(&alice, &late));
+        })
+        .await;
+}
+
+#[test]
+fn catching_up_never_goes_back_and_is_limited() {
+    let chain = [4u8; 32];
+    let mut state = OfflineState {
+        recv_chain: chain,
+        recv_stuck_since: Some(1),
+        ..Default::default()
+    };
+    catch_up_recv(&mut state, 10).unwrap();
+    assert_eq!(state.recv_counter, 10);
+    assert!(state.recv_stuck_since.is_none());
+
+    state.recv_stuck_since = Some(1);
+    catch_up_recv(&mut state, 9).unwrap();
+    catch_up_recv(&mut state, 10).unwrap();
+    assert_eq!(state.recv_counter, 10);
+    assert_eq!(state.recv_stuck_since, Some(1));
+
+    catch_up_recv(&mut state, u64::MAX).unwrap();
+    let reached = 10 + MAX_CATCH_UP_SLOTS;
+    assert_eq!(state.recv_counter, reached);
+    assert_eq!(state.skipped_keys.len(), MAX_SKIPPED_KEYS);
+    let oldest_kept = reached - MAX_SKIPPED_KEYS as u64;
+    for slot in [oldest_kept, reached - 1, reached] {
+        assert_eq!(
+            recv_keys_at(&state, slot).unwrap(),
+            Some(offline_at(&chain, slot).unwrap())
+        );
+    }
+}
+
+#[tokio::test]
+async fn acknowledged_upload_is_kept_until_it_is_stored() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = TestEnv::new();
+            let dht = FakeDht::new();
+            let (alice, bob) = paired_devices(&env, &dht).await;
+            let (acked_first, stored_first) = (MessageId::new(), MessageId::new());
+
+            update_offline(&alice.db, &bob.user_id, |o| {
+                let message_ids = [vec![acked_first], vec![], vec![stored_first]];
+                for (counter, message_ids) in (0..).zip(message_ids) {
+                    o.pending_bundles.push(PendingBundle {
+                        counter,
+                        bytes: vec![],
+                        created_at: get_timestamp_secs()?,
+                        tag: offline_at(&o.send_chain, counter)?.0,
+                        message_ids,
+                    });
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+            dht.loses_uploads.set(true);
+            alice.republish(&bob).await;
+            alice.receive_ack(&bob, &acked_first).await;
+            assert_eq!(alice.pending_slots(&bob), [0, 1, 2]);
+
+            dht.loses_uploads.set(false);
+            alice.republish(&bob).await;
+            wait_until(|| alice.pending_slots(&bob) == [1, 2]).await;
+
+            alice.receive_ack(&bob, &stored_first).await;
+            wait_until(|| alice.pending_slots(&bob) == [1]).await;
         })
         .await;
 }

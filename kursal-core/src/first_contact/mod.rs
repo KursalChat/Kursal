@@ -159,6 +159,7 @@ pub enum WireMessage {
         payload_id: MessageId,
         reason: FcRejectReason,
     },
+    EncryptedOptional(Vec<u8>),
 }
 
 pub type FcAck = std::result::Result<(), FcRejectReason>;

@@ -15,6 +15,14 @@ use tokio::sync::{mpsc, oneshot};
 
 const MEDIA_STREAM_TRIES: usize = 20;
 const MEDIA_STREAM_RETRY: Duration = Duration::from_millis(100);
+const DHT_PUT_TIMEOUT: Duration = Duration::from_secs(90);
+
+pub async fn dht_put_was_stored(reply_rx: oneshot::Receiver<bool>) -> bool {
+    matches!(
+        tokio::time::timeout(DHT_PUT_TIMEOUT, reply_rx).await,
+        Ok(Ok(true))
+    )
+}
 
 pub async fn is_peer_connected(cmd_tx: &mpsc::Sender<SwarmCommand>, peer_id: PeerId) -> bool {
     let (tx, rx) = oneshot::channel();

@@ -20,7 +20,9 @@ use crate::{
     network::{
         dht::DHTRecord,
         kademlia::KAD_LONG_MAX_AGE,
-        swarm::{SwarmCommand, SwarmHandle, get_listen_addrs, routable_multiaddrs},
+        swarm::{
+            SwarmCommand, SwarmHandle, dht_put_was_stored, get_listen_addrs, routable_multiaddrs,
+        },
     },
     storage::{
         SharedDatabase, TABLE_KYBER_PRE_KEYS, TABLE_LTC_CACHE, TABLE_SETTINGS, file::KursalFile,
@@ -39,7 +41,6 @@ use zeroize::Zeroizing;
 const ACK_TIMEOUT_SECS: u64 = 20;
 const LTC_RV_DOMAIN: &[u8] = b"kursal-ltc-rv01";
 const LTC_POINTER_KEY_INFO: &[u8] = b"kursal-ltc-pointer-key01";
-const POINTER_PUT_TIMEOUT_SECS: u64 = 90;
 const POINTER_FETCH_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Serialize, Deserialize)]
@@ -428,10 +429,7 @@ impl LtcState {
             .await
             .ok_kursal(KursalError::Network)?;
 
-        let landed = matches!(
-            tokio::time::timeout(Duration::from_secs(POINTER_PUT_TIMEOUT_SECS), reply_rx).await,
-            Ok(Ok(true))
-        );
+        let landed = dht_put_was_stored(reply_rx).await;
 
         let status = {
             let lock = &*db;
