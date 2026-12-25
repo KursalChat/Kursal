@@ -1,13 +1,19 @@
 use crate::{
-    Result,
+    KursalError, Result,
+    api::AppEvent,
     crypto::stream::{stream_decrypt, stream_encrypt},
+    notice::Notice,
 };
 use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use std::{
     ops::Bound,
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
+use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 pub const TABLE_SESSIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("sessions");
@@ -30,7 +36,7 @@ pub const TABLE_CONVERSATION: TableDefinition<&str, &[u8]> = TableDefinition::ne
 
 pub(crate) struct WriteBatch<'db> {
     txn: redb::WriteTransaction,
-    key: &'db Zeroizing<[u8; 32]>,
+    db: &'db Database,
 }
 
 impl WriteBatch<'_> {
@@ -40,12 +46,14 @@ impl WriteBatch<'_> {
         key: &str,
         value: &[u8],
     ) -> Result<()> {
-        let enc_value = stream_encrypt(self.key, value)?;
-        self.txn
-            .open_table(table)?
-            .insert(key, enc_value.as_slice())?;
+        self.db.saving(|| {
+            let enc_value = stream_encrypt(&self.db.key, value)?;
+            self.txn
+                .open_table(table)?
+                .insert(key, enc_value.as_slice())?;
 
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(crate) fn put_if_absent(
@@ -67,15 +75,15 @@ impl WriteBatch<'_> {
     }
 
     pub(crate) fn remove(&mut self, table: TableDefinition<&str, &[u8]>, key: &str) -> Result<()> {
-        self.txn.open_table(table)?.remove(key)?;
+        self.db.saving(|| {
+            self.txn.open_table(table)?.remove(key)?;
 
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(crate) fn commit(self) -> Result<()> {
-        self.txn.commit()?;
-
-        Ok(())
+        self.db.saving(|| Ok(self.txn.commit()?))
     }
 }
 
@@ -90,6 +98,8 @@ pub struct Database {
     pub(crate) inner: redb::Database,
     key: Zeroizing<[u8; 32]>,
     id: u64,
+    app_event_tx: OnceLock<mpsc::Sender<AppEvent>>,
+    save_failure_reported: AtomicBool,
 }
 
 impl Database {
@@ -102,6 +112,8 @@ impl Database {
             inner: db,
             key: Zeroizing::new(key),
             id: NEXT_DB_ID.fetch_add(1, Ordering::Relaxed),
+            app_event_tx: OnceLock::new(),
+            save_failure_reported: AtomicBool::new(false),
         })
     }
 
@@ -109,10 +121,40 @@ impl Database {
         self.id
     }
 
+    pub(crate) fn report_save_failures_to(&self, app_event_tx: mpsc::Sender<AppEvent>) {
+        let _ = self.app_event_tx.set(app_event_tx);
+    }
+
+    fn saving<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let result = work();
+        if result.as_ref().is_err_and(KursalError::stops_saving) {
+            self.report_save_failure();
+        }
+
+        result
+    }
+
+    fn report_save_failure(&self) {
+        let Some(app_event_tx) = self.app_event_tx.get() else {
+            return;
+        };
+        if self.save_failure_reported.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if app_event_tx
+            .try_send(AppEvent::Notice(Notice::serious("save_failed")))
+            .is_err()
+        {
+            self.save_failure_reported.store(false, Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn batch(&self) -> Result<WriteBatch<'_>> {
-        Ok(WriteBatch {
-            txn: self.inner.begin_write()?,
-            key: &self.key,
+        self.saving(|| {
+            Ok(WriteBatch {
+                txn: self.inner.begin_write()?,
+                db: self,
+            })
         })
     }
 
@@ -120,14 +162,13 @@ impl Database {
     /// loses the writes. Only for state that is re-derivable, never for messages
     /// or key material.
     pub(crate) fn batch_deferred(&self) -> Result<WriteBatch<'_>> {
-        let mut txn = self.inner.begin_write()?;
-        txn.set_durability(redb::Durability::None)
+        let mut batch = self.batch()?;
+        batch
+            .txn
+            .set_durability(redb::Durability::None)
             .map_err(|err| crate::KursalError::Storage(err.to_string()))?;
 
-        Ok(WriteBatch {
-            txn,
-            key: &self.key,
-        })
+        Ok(batch)
     }
 
     pub(crate) fn raw_write(
@@ -136,25 +177,27 @@ impl Database {
         key: &str,
         value: &[u8],
     ) -> Result<Option<Vec<u8>>> {
-        let write_txn = self.inner.begin_write()?;
+        self.saving(|| {
+            let write_txn = self.inner.begin_write()?;
 
-        // Encrypt value with AES and nonce
-        let enc_value = stream_encrypt(&self.key, value)?;
+            // Encrypt value with AES and nonce
+            let enc_value = stream_encrypt(&self.key, value)?;
 
-        // Save to DB
-        let previous_value = {
-            let mut table = write_txn.open_table(table)?;
+            // Save to DB
+            let previous_value = {
+                let mut table = write_txn.open_table(table)?;
 
-            let previous_value = table.insert(key, enc_value.as_slice())?;
+                let previous_value = table.insert(key, enc_value.as_slice())?;
+
+                previous_value
+                    .map(|v| stream_decrypt(&self.key, v.value()))
+                    .transpose()
+            };
+
+            write_txn.commit()?;
 
             previous_value
-                .map(|v| stream_decrypt(&self.key, v.value()))
-                .transpose()
-        };
-
-        write_txn.commit()?;
-
-        previous_value
+        })
     }
 
     pub(crate) fn raw_write_deferred(
@@ -203,17 +246,9 @@ impl Database {
     }
 
     pub(crate) fn raw_delete(&self, table: TableDefinition<&str, &[u8]>, key: &str) -> Result<()> {
-        let write_txn = self.inner.begin_write()?;
-
-        {
-            let mut table = write_txn.open_table(table)?;
-
-            table.remove(key)?;
-        }
-
-        write_txn.commit()?;
-
-        Ok(())
+        let mut batch = self.batch()?;
+        batch.remove(table, key)?;
+        batch.commit()
     }
 
     /// Walks a whole table one row at a time, where `raw_readall` holds every
@@ -507,50 +542,54 @@ impl Database {
         table: TableDefinition<&str, &[u8]>,
         prefix: &str,
     ) -> Result<()> {
-        let write_txn = self.inner.begin_write()?;
+        self.saving(|| {
+            let write_txn = self.inner.begin_write()?;
 
-        {
-            let mut tbl = write_txn.open_table(table)?;
+            {
+                let mut tbl = write_txn.open_table(table)?;
 
-            let keys_to_delete: Vec<String> = tbl
-                .range(prefix..)?
-                .take_while(|entry| {
-                    entry
-                        .as_ref()
-                        .map(|(k, _)| k.value().starts_with(prefix))
-                        .unwrap_or(false)
-                })
-                .map(|entry| entry.map(|(k, _)| k.value().to_string()))
-                .collect::<std::result::Result<_, _>>()?;
+                let keys_to_delete: Vec<String> = tbl
+                    .range(prefix..)?
+                    .take_while(|entry| {
+                        entry
+                            .as_ref()
+                            .map(|(k, _)| k.value().starts_with(prefix))
+                            .unwrap_or(false)
+                    })
+                    .map(|entry| entry.map(|(k, _)| k.value().to_string()))
+                    .collect::<std::result::Result<_, _>>()?;
 
-            for key in &keys_to_delete {
-                tbl.remove(key.as_str())?;
+                for key in &keys_to_delete {
+                    tbl.remove(key.as_str())?;
+                }
             }
-        }
 
-        write_txn.commit()?;
+            write_txn.commit()?;
 
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(crate) fn raw_delete_all(&self, table: TableDefinition<&str, &[u8]>) -> Result<()> {
-        let write_txn = self.inner.begin_write()?;
+        self.saving(|| {
+            let write_txn = self.inner.begin_write()?;
 
-        {
-            let mut tbl = write_txn.open_table(table)?;
+            {
+                let mut tbl = write_txn.open_table(table)?;
 
-            let keys_to_delete: Vec<String> = tbl
-                .iter()?
-                .map(|entry| entry.map(|(k, _)| k.value().to_string()))
-                .collect::<std::result::Result<_, _>>()?;
+                let keys_to_delete: Vec<String> = tbl
+                    .iter()?
+                    .map(|entry| entry.map(|(k, _)| k.value().to_string()))
+                    .collect::<std::result::Result<_, _>>()?;
 
-            for key in &keys_to_delete {
-                tbl.remove(key.as_str())?;
+                for key in &keys_to_delete {
+                    tbl.remove(key.as_str())?;
+                }
             }
-        }
 
-        write_txn.commit()?;
+            write_txn.commit()?;
 
-        Ok(())
+            Ok(())
+        })
     }
 }

@@ -4,6 +4,7 @@ use crate::{
     dto::{LtcStatusDto, NetworkStatusDto},
     identity::UserId,
     messaging::{StoredMessage, enums::MessageId},
+    notice::Notice,
 };
 use std::path::PathBuf;
 use tokio::sync::oneshot;
@@ -138,6 +139,7 @@ pub enum AppEvent {
         signal: String,
         payload: String,
     },
+    Notice(Notice),
     NetworkOnline {
         online: bool,
         peer_count: usize,

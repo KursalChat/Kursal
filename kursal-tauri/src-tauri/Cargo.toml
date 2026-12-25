@@ -53,6 +53,7 @@ sentry = { workspace = true }
 sentry-panic = { workspace = true }
 
 # Misc
+chrono = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 rayon = { workspace = true }
 
@@ -61,7 +62,6 @@ tauri-build = { workspace = true, features = [] }
 
 # Desktop-only
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-chrono = { workspace = true }
 kursal-cli = { path = "../../kursal-cli", default-features = false, features = [
     "tui",
 ] }

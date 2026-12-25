@@ -1,7 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { log } from '#lib/utils/log.js';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { listenTo } from '#lib/api/events.js';
   import { onAction } from '@tauri-apps/plugin-notification';
@@ -40,6 +40,10 @@
   import { APP_LOCK_KEY } from '#lib/utils/storage-keys.js';
   import { runStartupDialogs } from '#lib/api/dialogs.js';
   import { handleBackendDialog } from '#lib/state/dialogBridge.svelte.js';
+  import { noticesReady } from '#lib/api/notices.js';
+  import { showNotice } from '#lib/state/notices.js';
+  import { startupState } from '#lib/state/startup.svelte.js';
+  import StartupScreen from '#lib/components/StartupScreen.svelte';
   import ToastContainer from '#lib/components/ToastContainer.svelte';
   import UpdateDownloadRing from '#lib/components/UpdateDownloadRing.svelte';
   import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -155,7 +159,7 @@
   // Shares staged by the OS are drained once the app is usable, so a locked
   // app keeps the payload on disk instead of dropping it.
   function drainShares() {
-    if (unlocked && !relockDue) void shareIntentState.drain();
+    if (startupState.ready && unlocked && !relockDue) void shareIntentState.drain();
   }
   $effect(drainShares);
 
@@ -199,6 +203,7 @@
   }
 
   $effect(() => {
+    if (!startupState.ready) return;
     const callActive = callState.status !== 'idle';
     const transferActive = messagesState.hasActiveTransfers;
     void setBusyState(callActive, transferActive).catch(() => {});
@@ -296,6 +301,33 @@
   onMount(() => {
     if (OS === 'macos') document.documentElement.classList.add('mac');
     appearanceState.init();
+    const stopViewportTracking = trackViewport();
+    const stopGestureBlock = blockPinchZoom();
+    const stopStartup = startupState.init();
+
+    const backButton =
+      OS === 'android'
+        ? onBackButtonPress(() => {
+            const locked = startupState.ready && !unlocked;
+            if (locked || !handleBack()) moveAppToBack();
+          })
+        : null;
+
+    return () => {
+      stopShareBridge();
+      stopViewportTracking();
+      stopGestureBlock();
+      stopStartup();
+      void backButton?.then((listener) => listener.unregister());
+    };
+  });
+
+  // Everything in here needs the core. Asked too early, stores read as empty and save that.
+  $effect(() => {
+    if (startupState.ready) return untrack(startApp);
+  });
+
+  function startApp() {
     prefsState.init();
     void settingsState.load();
     void draftsState.init();
@@ -359,16 +391,11 @@
       })
     );
 
-    if (OS === 'android') {
-      unlistenPromises.push(
-        onBackButtonPress(() => {
-          if (!unlocked || !handleBack()) moveAppToBack();
-        }).then((listener) => () => void listener.unregister())
-      );
-    }
-
-    const stopViewportTracking = trackViewport();
-    const stopGestureBlock = blockPinchZoom();
+    const noticeReady = listenTo('notice', (notice) => {
+      whenUnlocked(() => void showNotice(notice));
+    });
+    unlistenPromises.push(noticeReady);
+    void noticeReady.then(() => noticesReady());
 
     void contactsState.load();
     void messagesState.hydrate();
@@ -417,10 +444,7 @@
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      stopShareBridge();
       stopFocusTracking();
-      stopViewportTracking();
-      stopGestureBlock();
       stopCoreListeners();
       backgroundUnread = 0;
       refreshTitle();
@@ -428,16 +452,20 @@
         fns.forEach((fn) => fn());
       });
     };
-  });
+  }
 </script>
 
-{#if opened}
-  <div class="pages" inert={!unlocked}>
-    {@render children()}
-  </div>
-{/if}
-{#if !unlocked}
-  <BiometricLock onUnlock={unlock} />
+{#if !startupState.ready}
+  <StartupScreen />
+{:else}
+  {#if opened}
+    <div class="pages" inert={!unlocked}>
+      {@render children()}
+    </div>
+  {/if}
+  {#if !unlocked}
+    <BiometricLock onUnlock={unlock} />
+  {/if}
 {/if}
 {#if unlocked && shareIntentState.awaitingTarget && shareIntentState.head}
   <ShareTargetModal
@@ -446,7 +474,7 @@
     onCancel={() => void shareIntentState.discardHead()}
   />
 {/if}
-{#if unlocked}
+{#if unlocked || !startupState.ready}
   <ToastContainer />
   <ConfirmDialog />
 {/if}

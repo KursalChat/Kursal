@@ -70,6 +70,7 @@ dirs = "7.0.0"
 android-native-keyring-store = "2.0.0"
 apple-native-keyring-store = "1.0.3"
 windows-native-keyring-store = "1.1.0"
+dbus-secret-service = "4.2.1"
 dbus-secret-service-keyring-store = "1.1.0"
 
 # API

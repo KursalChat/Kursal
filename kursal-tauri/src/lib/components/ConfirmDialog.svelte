@@ -28,7 +28,8 @@
     // the dialog opened, was never meant as an answer.
     if (inDialog && !e.repeat && focused?.matches('button')) return;
     e.preventDefault();
-    if (inDialog && !e.repeat && !locked) confirmState.confirm();
+    const enterConfirms = confirmState.options?.enterConfirms ?? true;
+    if (inDialog && !e.repeat && !locked && enterConfirms) confirmState.confirm();
   }
 
   $effect(() => {
@@ -85,6 +86,13 @@
     <div class="body">
       {#if o.message}
         <p class="message">{o.message}</p>
+      {/if}
+      {#if o.points?.length}
+        <ul class="points">
+          {#each o.points as point (point)}
+            <li>{point}</li>
+          {/each}
+        </ul>
       {/if}
       {#if o.detail}
         <p class="detail">{o.detail}</p>
@@ -234,6 +242,16 @@
     overflow-wrap: anywhere;
     max-height: 7.75em;
     overflow-y: auto;
+  }
+  .points {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    line-height: 1.55;
   }
   .sections {
     display: flex;

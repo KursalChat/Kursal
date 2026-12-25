@@ -1,7 +1,7 @@
 <script lang="ts">
   import { readRaw, removeRaw, writeRaw } from '#lib/utils/storage.js';
   import { ONBOARDED_KEY } from '#lib/utils/storage-keys.js';
-  import { MOCK_OS_KEY, app, controls, peer } from './backend';
+  import { MOCK_OS_KEY, MOCK_STARTUP_KEY, app, controls, peer } from './backend';
   import type { ConnectionStatus } from './fixtures';
 
   type Action = [label: string, run: (contactId: string) => void];
@@ -15,6 +15,18 @@
     'disconnected',
   ];
   const OSES = ['macos', 'windows', 'linux', 'android', 'ios'];
+  const STARTUPS = [
+    'ready',
+    'starting',
+    'wrong_key',
+    'missing_key',
+    'keychain_unavailable',
+    'database_in_use',
+    'database_damaged',
+    'disk_full',
+    'no_permission',
+    'other',
+  ];
 
   const incoming: Action[] = [
     ['Message', (id) => peer.message(id)],
@@ -45,6 +57,7 @@
   let autoReply = $state(controls.autoReply);
   let latency = $state(String(controls.latencyMs));
   let os = $state(readRaw(MOCK_OS_KEY) ?? 'macos');
+  let startup = $state(readRaw(MOCK_STARTUP_KEY) ?? 'ready');
 
   function toggle() {
     open = !open;
@@ -63,8 +76,8 @@
     if (id) action(id);
   }
 
-  function setOs(value: string) {
-    writeRaw(MOCK_OS_KEY, value);
+  function setAndReload(key: string, value: string) {
+    writeRaw(key, value);
     location.reload();
   }
 
@@ -125,6 +138,8 @@
       <button onclick={app.incomingError}>Incoming error</button>
       <button onclick={app.nearbyRequest}>Nearby request</button>
       <button onclick={app.updateDownload}>Update download</button>
+      <button onclick={() => app.notice('minor', 'port_in_use')}>Port notice</button>
+      <button onclick={() => app.notice('serious', 'save_failed')}>Save notice</button>
       <button onclick={resetOnboarding}>Onboarding</button>
     </div>
 
@@ -147,8 +162,16 @@
     </label>
     <label class="row">
       <span>OS</span>
-      <select bind:value={os} onchange={() => setOs(os)}>
+      <select bind:value={os} onchange={() => setAndReload(MOCK_OS_KEY, os)}>
         {#each OSES as value (value)}
+          <option {value}>{value}</option>
+        {/each}
+      </select>
+    </label>
+    <label class="row">
+      <span>Startup</span>
+      <select bind:value={startup} onchange={() => setAndReload(MOCK_STARTUP_KEY, startup)}>
+        {#each STARTUPS as value (value)}
           <option {value}>{value}</option>
         {/each}
       </select>

@@ -1,9 +1,13 @@
 use kursal_core::api::{
     AppEvent,
-    state::{AppState, DeepLink},
+    state::{AppState, DeepLink, DeepLinkQueue},
 };
 use kursal_core::sync::LockExt;
+use std::sync::Mutex;
 use tauri::{Manager, async_runtime::block_on};
+
+#[derive(Default)]
+pub struct DeepLinks(pub Mutex<DeepLinkQueue>);
 
 pub async fn dispatch_deep_links(state: &AppState, urls: Vec<DeepLink>) {
     for url in urls {
@@ -32,17 +36,18 @@ pub fn deep_link_handler(handle: &tauri::AppHandle, urls: Vec<DeepLink>) -> taur
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = crate::background::show_or_create_main(handle);
 
-    let state = handle.state::<AppState>();
-
     {
-        let mut queue = state.deep_links.lock_recover();
+        let links = handle.state::<DeepLinks>();
+        let mut queue = links.0.lock_recover();
         if !queue.frontend_ready {
             queue.pending.extend(urls);
             return Ok(());
         }
     }
 
-    block_on(dispatch_deep_links(&state, urls));
+    if let Some(state) = handle.try_state::<AppState>() {
+        block_on(dispatch_deep_links(&state, urls));
+    }
 
     Ok(())
 }

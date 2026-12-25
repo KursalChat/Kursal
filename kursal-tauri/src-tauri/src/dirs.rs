@@ -7,32 +7,18 @@ pub static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 pub static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 pub static LOGS_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-pub fn init_dirs(app: &tauri::App) -> Result<()> {
+pub fn init_dirs(app: &tauri::AppHandle) -> Result<()> {
     let path = app.path();
 
-    let app_data_dir = path.app_data_dir().ok_kursal(KursalError::Storage)?;
-    std::fs::create_dir_all(&app_data_dir)?;
+    init_dir(&LOGS_DIR, path.app_log_dir())?;
+    init_dir(&APP_DATA_DIR, path.app_data_dir())?;
+    init_dir(&CACHE_DIR, path.app_cache_dir())
+}
 
-    APP_DATA_DIR
-        .set(app_data_dir)
-        .map_err(|_| KursalError::Storage("APP_DATA_DIR already initialized".to_string()))?;
-
-    //
-
-    let cache_dir = path.app_cache_dir().ok_kursal(KursalError::Storage)?;
-    std::fs::create_dir_all(&cache_dir)?;
-
-    CACHE_DIR
-        .set(cache_dir)
-        .map_err(|_| KursalError::Storage("CACHE_DIR already initialized".to_string()))?;
-    //
-
-    let logs_dir = path.app_log_dir().ok_kursal(KursalError::Storage)?;
-    std::fs::create_dir_all(&logs_dir)?;
-
-    LOGS_DIR
-        .set(logs_dir)
-        .map_err(|_| KursalError::Storage("LOGS_DIR already initialized".to_string()))?;
+fn init_dir(slot: &OnceLock<PathBuf>, dir: tauri::Result<PathBuf>) -> Result<()> {
+    let dir = dir.ok_kursal(KursalError::Storage)?;
+    std::fs::create_dir_all(&dir)?;
+    let _ = slot.set(dir);
 
     Ok(())
 }

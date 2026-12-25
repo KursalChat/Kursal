@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
 const TRAY_ID: &str = "kursal_tray";
 
+#[derive(Default)]
 pub struct BackgroundState {
     pub explicit_quit: AtomicBool,
     pub background_enabled: AtomicBool,

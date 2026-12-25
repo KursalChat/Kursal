@@ -78,7 +78,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), tauri::Error> {
             use kursal_core::api::{AppEvent, state::AppState};
             use tauri::async_runtime::block_on;
 
-            let state = app_handle.state::<AppState>();
+            let Some(state) = app_handle.try_state::<AppState>() else {
+                return;
+            };
             block_on(async move {
                 state
                     .app_event_tx
@@ -94,7 +96,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), tauri::Error> {
             use kursal_core::api::{AppEvent, state::AppState};
             use tauri::async_runtime::block_on;
 
-            let state = app_handle.state::<AppState>();
+            let Some(state) = app_handle.try_state::<AppState>() else {
+                return;
+            };
             block_on(async move {
                 state
                     .app_event_tx

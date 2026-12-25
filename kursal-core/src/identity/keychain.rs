@@ -13,41 +13,85 @@ pub struct KeychainConfig {
 const MASTER_SECRET_LEN: usize = 32;
 
 pub fn init_keychain() -> Result<()> {
+    open_store().map_err(keychain_error)?;
+    warn_if_not_persistent();
+
+    Ok(())
+}
+
+fn open_store() -> keyring_core::Result<()> {
     let config = &HashMap::new();
 
     #[cfg(target_os = "android")]
     {
         use android_native_keyring_store::Store;
-        set_default_store(Store::new_with_configuration(config).ok_kursal(KursalError::Storage)?);
+        set_default_store(Store::new_with_configuration(config)?);
     }
 
     #[cfg(target_os = "macos")]
     {
         use apple_native_keyring_store::keychain::Store; // TODO: maybe change to protected
-        set_default_store(Store::new_with_configuration(config).ok_kursal(KursalError::Storage)?);
+        set_default_store(Store::new_with_configuration(config)?);
     }
 
     #[cfg(target_os = "ios")]
     {
         use apple_native_keyring_store::protected::Store;
-        set_default_store(Store::new_with_configuration(config).ok_kursal(KursalError::Storage)?);
+        set_default_store(Store::new_with_configuration(config)?);
     }
 
     #[cfg(target_os = "windows")]
     {
         use windows_native_keyring_store::Store;
-        set_default_store(Store::new_with_configuration(config).ok_kursal(KursalError::Storage)?);
+        set_default_store(Store::new_with_configuration(config)?);
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
     {
         use dbus_secret_service_keyring_store::Store;
-        set_default_store(Store::new_with_configuration(config).ok_kursal(KursalError::Storage)?);
+        set_default_store(Store::new_with_configuration(config)?);
     }
 
-    warn_if_not_persistent();
-
     Ok(())
+}
+
+fn keychain_error(err: keyring_core::Error) -> KursalError {
+    use keyring_core::Error;
+
+    match err {
+        Error::BadEncoding(_) | Error::BadDataFormat(..) | Error::BadStoreFormat(_) => {
+            KursalError::Storage(err.to_string())
+        }
+        _ => KursalError::KeychainUnavailable(err.to_string()),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+pub fn unlock_hidden_keys() -> Result<bool> {
+    use dbus_secret_service::{EncryptionType, Error, SecretService};
+
+    let unlock = || {
+        let service = SecretService::connect(EncryptionType::Plain)?;
+        let collection = match service.get_default_collection() {
+            Ok(collection) => collection,
+            Err(Error::NoResult) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+
+        if !collection.is_locked()? {
+            return Ok(false);
+        }
+        collection.unlock()?;
+
+        Ok(true)
+    };
+
+    unlock().ok_kursal(KursalError::KeychainUnavailable)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd")))]
+pub fn unlock_hidden_keys() -> Result<bool> {
+    Ok(false)
 }
 
 fn warn_if_not_persistent() {
@@ -67,10 +111,9 @@ pub fn get_entry(config: &KeychainConfig) -> Result<Option<Entry>> {
     if config.unsafe_write_key_to_file {
         Ok(None)
     } else {
-        Ok(Some(
-            keyring_core::Entry::new("kursal", &config.storage_id)
-                .ok_kursal(KursalError::Storage)?,
-        ))
+        keyring_core::Entry::new("kursal", &config.storage_id)
+            .map(Some)
+            .map_err(keychain_error)
     }
 }
 
@@ -108,12 +151,12 @@ pub fn store_master_secret(
                 ));
             }
             Err(keyring_core::Error::NoEntry) => {} // expected
-            Err(err) => return Err(KursalError::Storage(err.to_string())),
+            Err(err) => return Err(keychain_error(err)),
         }
 
         entry_ref
             .set_secret(hex_secret.as_bytes())
-            .ok_kursal(KursalError::Storage)?;
+            .map_err(keychain_error)?;
     }
 
     Ok(())
@@ -130,7 +173,11 @@ pub fn load_master_secret(
             "UNSAFE! Reading master secret to a file is DANGEROUS and should be used with care! Like for debugging purposes!"
         );
         let path = app_data_dir.join(format!("{}.key", config.storage_id));
-        std::fs::read(path).ok()
+        match std::fs::read(path) {
+            Ok(secret) => Some(secret),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(KursalError::KeychainUnavailable(err.to_string())),
+        }
     } else {
         let entry_ref = entry
             .as_ref()
@@ -139,7 +186,7 @@ pub fn load_master_secret(
         match entry_ref.get_secret() {
             Ok(secret) => Some(secret),
             Err(keyring_core::Error::NoEntry) => None,
-            Err(err) => return Err(KursalError::Storage(err.to_string())),
+            Err(err) => return Err(keychain_error(err)),
         }
     };
 

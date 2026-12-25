@@ -122,6 +122,30 @@ export interface BackendDialogPayload {
   dismissible: boolean;
 }
 
+export type StartupErrorCode =
+  | 'wrong_key'
+  | 'missing_key'
+  | 'keychain_unavailable'
+  | 'database_in_use'
+  | 'database_damaged'
+  | 'disk_full'
+  | 'no_permission'
+  | 'other';
+
+export interface StartupFailure {
+  state: 'failed';
+  code: StartupErrorCode;
+  detail: string;
+}
+
+export type StartupState = { state: 'starting' } | { state: 'ready' } | StartupFailure;
+
+export interface NoticePayload {
+  code: string;
+  level: 'minor' | 'serious';
+  params: Record<string, string | number>;
+}
+
 export interface ConnectionChangedPayload {
   contactId: string;
   status: 'connecting' | 'relay' | 'holepunch' | 'direct' | 'disconnected';

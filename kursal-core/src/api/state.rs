@@ -4,7 +4,6 @@ use crate::{
     network::NetworkManager,
     storage::{Database, SharedDatabase},
 };
-use std::sync::Mutex as StdMutex;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -15,7 +14,6 @@ pub struct AppState {
     pub core_cmd_tx: mpsc::Sender<CoreCommand>,
     pub pending_nearby: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
     pub db_path: PathBuf,
-    pub deep_links: StdMutex<DeepLinkQueue>,
     pub keychain_config: KeychainConfig,
 }
 
@@ -31,7 +29,7 @@ pub struct DeepLink {
     pub path: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct DeepLinkQueue {
     pub frontend_ready: bool,
     pub pending: Vec<DeepLink>,

@@ -4450,6 +4450,7 @@ dependencies = [
  "chacha20poly1305",
  "clap",
  "cpal",
+ "dbus-secret-service",
  "dbus-secret-service-keyring-store",
  "dirs 7.0.0",
  "dispatch2",

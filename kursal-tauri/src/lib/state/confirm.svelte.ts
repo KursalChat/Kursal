@@ -18,6 +18,8 @@ export interface ConfirmOptions {
   detail?: string;
   // Raw text shown verbatim in a scrollable monospace block (crash reports, logs).
   code?: string;
+  // Consequences to read before answering, always shown in full.
+  points?: string[];
   // Headed bullet lists, scrollable (release notes).
   sections?: ConfirmSection[];
   confirmLabel?: string;
@@ -32,6 +34,8 @@ export interface ConfirmOptions {
   // If false, backdrop clicks and Escape are ignored and the user has to pick a
   // button. For prompts where an accidental dismissal reads as an answer.
   dismissible?: boolean;
+  // If false, Enter only answers through a focused button.
+  enterConfirms?: boolean;
   // Link rendered in the body. Runs its action without resolving the dialog, so
   // the user can go read something and come back to answer.
   link?: { label: string; onClick: () => void };

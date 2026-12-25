@@ -1,3 +1,4 @@
+use crate::notices;
 use kursal_core::{
     api::{AppEvent, ConnectionStatus},
     apiserver::CoreEventEmitter,
@@ -44,16 +45,23 @@ fn emitter<S: serde::Serialize + Clone>(
     event: &str,
     payload: S,
 ) {
+    api_emitter(api_handle, event, &payload);
+    handle.emit(event, payload).ok();
+}
+
+fn api_emitter<S: serde::Serialize>(
+    api_handle: &broadcast::Sender<CoreEventEmitter>,
+    event: &str,
+    payload: &S,
+) {
     if api_handle.receiver_count() > 0 {
         api_handle
             .send(CoreEventEmitter {
                 event: event.to_string(),
-                payload: serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null),
+                payload: serde_json::to_value(payload).unwrap_or(serde_json::Value::Null),
             })
             .ok();
     }
-
-    handle.emit(event, payload).ok();
 }
 
 pub async fn handle_core_event(
@@ -73,6 +81,12 @@ pub async fn handle_core_event(
                     "payload": payload
                 }),
             );
+        }
+
+        AppEvent::Notice(notice) => {
+            if notices::raise(handle, &notice) {
+                api_emitter(api_handle, "notice", &notice);
+            }
         }
 
         AppEvent::MessageReceived {

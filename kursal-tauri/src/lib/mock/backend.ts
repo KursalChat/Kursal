@@ -1,5 +1,6 @@
 import { emit } from '@tauri-apps/api/event';
 import type { CallStatus, ContactResponse, MessageResponse, UnreadEntry } from '#lib/types.js';
+import { readRaw } from '#lib/utils/storage.js';
 import {
   DAY,
   HOUR,
@@ -50,6 +51,7 @@ interface Args {
 type Timer = ReturnType<typeof setTimeout>;
 
 export const MOCK_OS_KEY = 'kursal_mock_os';
+export const MOCK_STARTUP_KEY = 'kursal_mock_startup';
 export const controls = { latencyMs: 0, autoReply: true };
 
 const db = seedDb(Date.now());
@@ -60,6 +62,7 @@ const calls = new Map<string, { connectedAt: number | null; timers: Timer[] }>()
 const warned = new Set<string>();
 let statsTimer: Timer | null = null;
 let mockCliInstalled = false;
+let retryingStartup = false;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -234,9 +237,36 @@ function nodeStats() {
   };
 }
 
+function startupState() {
+  const code = readRaw(MOCK_STARTUP_KEY);
+  if (code === 'starting' || retryingStartup) return { state: 'starting' };
+  if (!code || code === 'ready') return { state: 'ready' };
+  return {
+    state: 'failed',
+    code,
+    detail: `mock failure: ${code}\nKursal 0.0.0-mock, macos aarch64`,
+  };
+}
+
 function command(cmd: string, a: Args): unknown {
   const cid = a.contactId ?? '';
   switch (cmd) {
+    case 'startup_state':
+      return startupState();
+    case 'retry_startup':
+      retryingStartup = true;
+      setTimeout(() => {
+        retryingStartup = false;
+        void emit('startup_state', startupState());
+      }, 1200);
+      return null;
+    case 'start_over_folder':
+      return '/Users/mock/Library/Application Support/chat.kursal/old-data-2026-01-31';
+    case 'start_over':
+    case 'notices_ready':
+    case 'restart_app':
+      return null;
+
     case 'frontend_ready':
       for (const [contactId, status] of Object.entries(db.connection)) {
         fire('connection_changed', { contactId, status }, 50);
@@ -761,6 +791,8 @@ export const peer = {
 export const app = {
   network: (online: boolean) => fire('network_online', { online, peerCount: online ? 3 : 0 }),
   offlineSync: (active: boolean) => fire('offline_sync', { active }),
+  notice: (level: 'minor' | 'serious', code: string) =>
+    fire('notice', { level, code, params: { port: 4001 } }),
   incomingError: () =>
     fire('backend_signal', { signal: 'handle_incoming_error', payload: 'mock failure' }),
   nearbyRequest: () =>

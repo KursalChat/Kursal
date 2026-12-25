@@ -1,4 +1,4 @@
-use crate::deep_link::dispatch_deep_links;
+use crate::deep_link::{DeepLinks, dispatch_deep_links};
 use crate::dirs::{app_data_dir, logs_dir};
 use crate::error::Result;
 use crate::share_intake::{self, SharePayload};
@@ -877,9 +877,10 @@ pub async fn open_files_folder(app: tauri::AppHandle) -> Result<()> {
 pub async fn frontend_ready(
     _app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+    links: tauri::State<'_, DeepLinks>,
 ) -> Result<()> {
     let urls = {
-        let mut queue = state.deep_links.lock_recover();
+        let mut queue = links.0.lock_recover();
         queue.frontend_ready = true;
         std::mem::take(&mut queue.pending)
     };
@@ -895,6 +896,11 @@ pub async fn frontend_ready(
     crate::background::drain_pending_signal(&_app);
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn restart_app(app: tauri::AppHandle) {
+    app.request_restart();
 }
 
 #[tauri::command]

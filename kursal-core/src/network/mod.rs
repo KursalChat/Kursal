@@ -13,6 +13,7 @@ use crate::{
     },
     identity::{UserId, init_transport},
     network::swarm::{NetworkEvent, SwarmCommand, SwarmHandle},
+    notice::Notice,
     storage::{
         Database, SharedDatabase, get_relay_config, get_swarm_listening_port,
         get_swarm_mdns_enabled,
@@ -30,6 +31,7 @@ mod events;
 pub mod kademlia;
 pub mod limiter;
 mod loops;
+pub mod port;
 pub mod rotation;
 pub mod swarm;
 
@@ -51,6 +53,7 @@ pub struct NetworkManager {
     pub nearby_peers: Arc<Mutex<HashMap<(String, NearbyOrigin), NearbyBeacon>>>,
     pub mdns_transport: Arc<MdnsTransport>,
     pub bt_transport: Arc<BTTransport>,
+    pub port_notice: Option<Notice>,
 }
 
 impl NetworkManager {
@@ -85,6 +88,7 @@ impl NetworkManager {
             port,
         )
         .await?;
+        let port_notice = primary.port_problem.map(|problem| problem.notice(port));
 
         let my_beacon = Arc::new(Mutex::new(None));
         let mdns_transport = MdnsTransport::new(primary.cmd_tx.clone(), my_beacon.clone());
@@ -107,6 +111,7 @@ impl NetworkManager {
                 nearby_peers: Arc::new(Mutex::new(HashMap::new())),
                 mdns_transport: Arc::new(mdns_transport),
                 bt_transport: Arc::new(bt_transport),
+                port_notice,
             },
             event_rx,
             bt_event_rx,
@@ -168,6 +173,12 @@ pub async fn dispatch_events(
 ) {
     let status_map: Arc<Mutex<HashMap<UserId, ConnectionStatus>>> =
         Arc::new(Mutex::new(HashMap::new()));
+
+    db.report_save_failures_to(app_event_tx.clone());
+    let port_notice = network.lock().await.port_notice.take();
+    if let Some(notice) = port_notice {
+        let _ = app_event_tx.send(AppEvent::Notice(notice)).await;
+    }
 
     {
         let db = db.clone();

@@ -1,7 +1,14 @@
 use crate::{
-    identity::{UserId, init, security_code},
+    KursalError,
+    errors::StartupErrorCode,
+    identity::{
+        UserId, init,
+        keychain::{KeychainConfig, load_master_secret},
+        security_code,
+    },
     tests::TestEnv,
 };
+use keyring_core::{Entry, Error, mock};
 use libsignal_protocol::IdentityKeyStore;
 
 // Call identity::init twice on the same DB, assert keys are identical (idempotent)
@@ -38,6 +45,66 @@ async fn identity_user_id_stable() {
     let id2 = UserId::local_user_id(db.clone()).await.unwrap();
 
     assert_eq!(id1.0, id2.0);
+}
+
+#[test]
+fn an_unavailable_keychain_is_not_a_missing_key() {
+    let env = TestEnv::new();
+    let config = KeychainConfig {
+        storage_id: "test".to_string(),
+        unsafe_write_key_to_file: false,
+    };
+    let store = mock::Store::new().unwrap();
+    let entry = Some(Entry::new_in_store(&(store as _), "kursal", "test").unwrap());
+    let load = || load_master_secret(&config, &entry, env.data_dir());
+
+    assert!(load().unwrap().is_none());
+
+    for err in [
+        Error::NoStorageAccess("locked".into()),
+        Error::PlatformFailure("refused".into()),
+        Error::NoDefaultStore,
+    ] {
+        let mock = entry.as_ref().unwrap().as_any();
+        mock.downcast_ref::<mock::Cred>().unwrap().set_error(err);
+        assert!(matches!(load(), Err(KursalError::KeychainUnavailable(_))));
+    }
+}
+
+#[tokio::test]
+async fn startup_errors_have_their_own_codes() {
+    let env = TestEnv::new();
+    let path = env.db_path("startup");
+    let key = env.data_dir().join("test.key");
+    let start = async || {
+        init(&path, &env.keychain_config(), env.data_dir())
+            .await
+            .map(drop)
+            .map_err(|err| err.startup_code())
+    };
+
+    let db = init(&path, &env.keychain_config(), env.data_dir())
+        .await
+        .unwrap();
+    assert_eq!(start().await, Err(StartupErrorCode::DatabaseInUse));
+    drop(db);
+
+    let secret = std::fs::read(&key).unwrap();
+    std::fs::remove_file(&key).unwrap();
+    assert_eq!(start().await, Err(StartupErrorCode::MissingKey));
+
+    std::fs::create_dir(&key).unwrap();
+    assert_eq!(start().await, Err(StartupErrorCode::KeychainUnavailable));
+    std::fs::remove_dir(&key).unwrap();
+
+    std::fs::write(&key, hex::encode([7u8; 32])).unwrap();
+    assert_eq!(start().await, Err(StartupErrorCode::WrongKey));
+
+    std::fs::write(&key, secret).unwrap();
+    assert_eq!(start().await, Ok(()));
+
+    std::fs::write(&path, vec![0x5a; 4096]).unwrap();
+    assert_eq!(start().await, Err(StartupErrorCode::DatabaseDamaged));
 }
 
 // security_code is symmetric regardless of which side calls it

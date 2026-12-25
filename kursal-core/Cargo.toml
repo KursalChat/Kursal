@@ -242,6 +242,7 @@ openh264-sys2 = { workspace = true, optional = true }
 zune-jpeg = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))'.dependencies]
+dbus-secret-service = { workspace = true }
 dbus-secret-service-keyring-store = { workspace = true, features = [
     "crypto-rust",
     "vendored",

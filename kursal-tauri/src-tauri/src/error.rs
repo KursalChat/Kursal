@@ -30,6 +30,7 @@ impl From<KursalError> for CommandError {
     fn from(e: KursalError) -> Self {
         let code = match e {
             KursalError::Storage(_)
+            | KursalError::DatabaseDamaged(_)
             | KursalError::DbTransaction(_)
             | KursalError::DbTable(_)
             | KursalError::DbStorage(_)
@@ -42,6 +43,8 @@ impl From<KursalError> for CommandError {
             KursalError::Io(_) => "io",
             KursalError::Misc(_) => "unknown",
             KursalError::KeyMismatch => "key mismatch",
+            KursalError::KeyMissing => "key_missing",
+            KursalError::KeychainUnavailable(_) => "keychain_unavailable",
             KursalError::InsufficientSpace { .. } => "insufficient_space",
             KursalError::UnstrippableImage => "unstrippable_image",
             KursalError::FileOfferNotFound => "file_offer_not_found",

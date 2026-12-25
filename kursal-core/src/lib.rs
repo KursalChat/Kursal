@@ -14,6 +14,7 @@ pub mod first_contact;
 pub mod identity;
 pub mod messaging;
 pub mod network;
+pub mod notice;
 pub mod stats;
 pub mod storage;
 pub mod sync;

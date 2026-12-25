@@ -9,11 +9,12 @@ use crate::{
         bootstrap::bootstrap_peers,
         kademlia::{KAD_MAX_PACKET, KAD_PROTOCOL, KAD_VALIDATED_QUEUE, KursalKadStore},
         limiter::{ConnectionLimiter, MAX_TRANSIENT_CONNECTIONS},
+        port::{PortProblem, check_port},
     },
     storage::RelayConfig,
 };
 use libp2p::{
-    Multiaddr, PeerId, StreamProtocol, SwarmBuilder,
+    Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder,
     futures::StreamExt,
     kad::store::RecordStore,
     multiaddr::Protocol,
@@ -332,6 +333,7 @@ pub struct SwarmHandle {
     pub relay_config: RelayConfig,
     pub mdns_enabled: bool,
     pub port: u16,
+    pub port_problem: Option<PortProblem>,
 }
 
 impl SwarmHandle {
@@ -463,12 +465,24 @@ impl SwarmHandle {
             .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(Duration::from_secs(600)))
             .build();
 
-        swarm
-            .listen_on(format!("/ip4/0.0.0.0/tcp/{port}").parse()?)
-            .map_err(|err| KursalError::Network(format!("swarm listen error: {err}")))?;
-        swarm
-            .listen_on(format!("/ip4/0.0.0.0/udp/{port}/quic-v1").parse()?)
-            .map_err(|err| KursalError::Network(format!("swarm listen error: {err}")))?;
+        let mut port_problem = check_port(port);
+        if port_problem.is_none()
+            && let Err(err) = listen(&mut swarm, port)
+        {
+            if port == 0 {
+                return Err(err);
+            }
+            log::warn!("[swarm] {err}");
+            port_problem = Some(PortProblem::InUse);
+        }
+        let port = match port_problem {
+            Some(problem) => {
+                log::warn!("[swarm] port {port} can't be used ({problem:?}), using random ports");
+                listen(&mut swarm, 0)?;
+                0
+            }
+            None => port,
+        };
 
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<SwarmCommand>(32);
         let peer_id = identity.peer_id;
@@ -612,6 +626,21 @@ impl SwarmHandle {
             relay_config,
             mdns_enabled,
             port,
+            port_problem,
         })
     }
+}
+
+fn listen(swarm: &mut Swarm<KursalBehaviour>, port: u16) -> Result<()> {
+    let listen_error = |err| KursalError::Network(format!("swarm listen error: {err}"));
+
+    let tcp = swarm
+        .listen_on(format!("/ip4/0.0.0.0/tcp/{port}").parse()?)
+        .map_err(listen_error)?;
+    if let Err(err) = swarm.listen_on(format!("/ip4/0.0.0.0/udp/{port}/quic-v1").parse()?) {
+        swarm.remove_listener(tcp);
+        return Err(listen_error(err));
+    }
+
+    Ok(())
 }

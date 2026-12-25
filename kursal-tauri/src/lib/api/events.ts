@@ -31,11 +31,13 @@ import type {
   MessagesReadPayload,
   NearbyRequestPayload,
   NetworkOnlinePayload,
+  NoticePayload,
   OfflineBundlePublishedPayload,
   OfflineGapSkippedPayload,
   OfflineQueueDrainedPayload,
   OfflineSyncPayload,
   ReactionChangedPayload,
+  StartupState,
   TypingIndicatorPayload,
   UpdateDownloadProgressPayload,
   VideoLocalStatePayload,
@@ -95,6 +97,8 @@ export interface AppEvents {
   update_download_finished: null;
   'benchmark-progress': BenchmarkProgress;
 
+  startup_state: StartupState;
+  notice: NoticePayload;
   backend_dialog: BackendDialogPayload;
   backend_signal: BackendSignalPayload;
   close_requested: CloseRequestedPayload;

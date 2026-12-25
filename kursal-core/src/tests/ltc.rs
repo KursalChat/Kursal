@@ -837,6 +837,7 @@ fn fake_swarm(peer_id: PeerId, cmd_tx: mpsc::Sender<SwarmCommand>) -> SwarmHandl
         },
         mdns_enabled: false,
         port: 0,
+        port_problem: None,
     }
 }
 

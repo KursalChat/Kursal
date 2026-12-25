@@ -4,6 +4,40 @@
     "message": "An unexpected error occurred. You can head back to your chats.",
     "backToChats": "Back to chats"
   },
+  "startup": {
+    "starting": "Starting Kursal",
+    "title": "Kursal couldn't start",
+    "wrongKey": "Your data is locked with a different key.",
+    "wrongKeyHint": "This usually means the data was copied from another device, or the system's keychain was reset.",
+    "missingKey": "The key for your data isn't on this device anymore.",
+    "missingKeyLinuxHint": "If you switched desktops, for example from GNOME to KDE, switch back and try again.",
+    "keychainUnavailable": "Kursal needs access to your keychain to unlock your data. Allow it, then try again.",
+    "databaseInUse": "Another Kursal is using this data. Close it, then try again.",
+    "databaseDamaged": "Your data couldn't be read.",
+    "diskFull": "Your device is full. Free up some space, then try again.",
+    "noPermission": "Kursal isn't allowed to save files in its own folder. Check the folder's permissions, then try again.",
+    "other": "Something unexpected went wrong. Try again, and check the logs if it keeps happening.",
+    "stillFailing": "Still not working.",
+    "openLogs": "Open logs",
+    "details": "Technical details",
+    "startOver": "Start over",
+    "startOverTitle": "Start over with a new identity?",
+    "startOverMessage": "Kursal can't open your current data, so it will back it up and start fresh.",
+    "startOverPointData": "Your contacts, chats and settings won't be in the app anymore.",
+    "startOverPointIdentity": "You get a new identity. Your contacts will have to add you again, and messages they send to your old one won't reach you.",
+    "startOverPointKept": "Your old data isn't deleted but is locked by a missing key. It will stay on this device in a separate folder.",
+    "startOverFolder": "It goes into this folder: {path}",
+    "startOverConfirm": "Back up and start over",
+    "startOverFailed": "Kursal couldn't back your data up, so nothing was changed."
+  },
+  "notices": {
+    "restart": "Restart",
+    "later": "Later",
+    "port_in_use": "Port {port} is in use, so Kursal is using another one.",
+    "port_not_allowed": "Kursal isn't allowed to use port {port}, so it is using another one.",
+    "save_failed": "Kursal can't save anything right now. Free up some space and restart.",
+    "save_failed_mobile": "Kursal can't save anything right now. Free up some space, then close and reopen Kursal."
+  },
   "time": {
     "today": "Today",
     "yesterday": "Yesterday"

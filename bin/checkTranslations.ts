@@ -65,9 +65,11 @@ console.time(CHECK_1);
 const TRANSLATION_EN = readTranslation("en");
 const STRINGS_EN = getKeys(TRANSLATION_EN);
 
+const UNCHECKED = ["common.", "notices."];
+
 // test if all strings are used in "en"
 for (const string of STRINGS_EN) {
-  if (!string.startsWith("common.") && !hasPattern(string)) {
+  if (!UNCHECKED.some((p) => string.startsWith(p)) && !hasPattern(string)) {
     console.warn(`⚠️  Unused EN string "${string}"`);
     errorCount++;
   }

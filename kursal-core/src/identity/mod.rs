@@ -1,11 +1,12 @@
 use crate::MapKursalResult;
+use crate::errors::panic_text;
 use crate::{
     KursalError, Result,
     identity::{
         generators::{generate_dilithium_keypair, generate_identity_keypair},
         keychain::{
             KeychainConfig, generate_master_secret, get_entry, load_master_secret,
-            store_master_secret,
+            store_master_secret, unlock_hidden_keys,
         },
     },
     storage::{Database, SharedDatabase, TABLE_IDENTITY_KEYS, TABLE_SETTINGS, derive_db_key},
@@ -14,6 +15,7 @@ use libp2p::{PeerId, identity::PublicKey};
 use libsignal_protocol::IdentityKeyStore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -46,17 +48,24 @@ pub async fn init(
     let master_key = load_or_create_master_key(db_path, keychain_config, app_data_dir)?;
 
     let mut db_enc = derive_db_key(&master_key)?;
-    let mut db = Database::open(db_path, db_enc)?;
+    let opened = catch_unwind(AssertUnwindSafe(|| open_database(db_path, db_enc)));
     db_enc.zeroize();
-
-    verify_db_key(&db)?;
-    ensure_identity(&mut db)?;
+    let db =
+        opened.unwrap_or_else(|panic| Err(KursalError::DatabaseDamaged(panic_text(&*panic))))?;
 
     crate::storage::avatars::init(app_data_dir)?;
     // see note above the function
     // crate::storage::avatars::prune_unreferenced(&db)?;
 
     Ok(SharedDatabase::from_db(db))
+}
+
+fn open_database(db_path: &Path, key: [u8; 32]) -> Result<Database> {
+    let mut db = Database::open(db_path, key)?;
+    verify_db_key(&db)?;
+    ensure_identity(&mut db)?;
+
+    Ok(db)
 }
 
 fn verify_db_key(db: &Database) -> Result<()> {
@@ -81,14 +90,16 @@ fn load_or_create_master_key(
 ) -> Result<Zeroizing<Vec<u8>>> {
     let entry = get_entry(keychain_config)?;
 
-    if let Some(master_key) = load_master_secret(keychain_config, &entry, app_data_dir)? {
+    let mut stored = load_master_secret(keychain_config, &entry, app_data_dir)?;
+    if stored.is_none() && entry.is_some() && unlock_hidden_keys()? {
+        stored = load_master_secret(keychain_config, &entry, app_data_dir)?;
+    }
+    if let Some(master_key) = stored {
         return Ok(Zeroizing::new(master_key));
     }
 
-    if db_path.exists() {
-        return Err(KursalError::Storage(
-            "Database exists but its master key is missing from the keychain.".to_string(),
-        ));
+    if db_path.try_exists()? {
+        return Err(KursalError::KeyMissing);
     }
 
     let mut generated = generate_master_secret()?;
@@ -119,7 +130,7 @@ fn ensure_identity(db: &mut Database) -> Result<()> {
 }
 
 pub fn init_transport(db: &Database) -> Result<TransportIdentity> {
-    let _ = db.raw_delete(TABLE_SETTINGS, "transport_identity_next");
+    db.raw_delete(TABLE_SETTINGS, "transport_identity_next")?;
     match TransportIdentity::load(db)? {
         Some(id) => Ok(id),
         None => {
