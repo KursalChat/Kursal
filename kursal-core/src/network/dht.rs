@@ -152,19 +152,10 @@ pub async fn mine_pow_async(target: [u8; 32], message: Vec<u8>, tag: [u8; 32]) -
 
 pub fn mine_pow(target: &[u8; 32], message: &[u8], tag: &[u8; 32]) -> Result<u128> {
     let digest = pow_digest(message, tag);
-    let threads = rayon::current_num_threads() as u128;
 
-    (0..threads)
+    (0..u128::MAX)
         .into_par_iter()
-        .find_map_any(|thread_id| {
-            let mut nonce = thread_id;
-            loop {
-                if check_pow_digest(target, &digest, nonce) {
-                    return Some(nonce);
-                }
-                nonce = nonce.checked_add(threads)?;
-            }
-        })
+        .find_any(|nonce| check_pow_digest(target, &digest, *nonce))
         .ok_or_else(|| KursalError::Crypto("Failed to find valid POW nonce".to_string()))
 }
 
