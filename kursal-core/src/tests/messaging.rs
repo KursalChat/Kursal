@@ -422,11 +422,19 @@ async fn address_announce_updates_contact() {
     let ev = event_rx.try_recv().expect("ContactUpdated event");
     assert!(matches!(ev, AppEvent::ContactUpdated { .. }));
 
-    let mut dialed = false;
+    let mut dialed = Vec::new();
     while let Ok(cmd) = cmd_rx.try_recv() {
-        dialed |= matches!(cmd, SwarmCommand::Dial(_));
+        if let SwarmCommand::DialPeer { peer_id, addresses } = cmd {
+            dialed.push((peer_id, addresses));
+        }
     }
-    assert!(dialed);
+    assert_eq!(
+        dialed,
+        vec![(
+            identity.peer_id,
+            vec!["/ip4/1.2.3.4/tcp/4001".parse().unwrap()]
+        )]
+    );
 }
 
 #[tokio::test]

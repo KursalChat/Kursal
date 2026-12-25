@@ -25,6 +25,7 @@ use crate::{
     },
     tests::TestEnv,
 };
+use futures::FutureExt;
 use libp2p::PeerId;
 use libsignal_protocol::{DeviceId, ProtocolAddress};
 use sha2::{Digest, Sha256};
@@ -528,6 +529,56 @@ async fn ltc_response_during_another_handshake_is_refused() {
     .unwrap();
     assert_accepted(&mut cmd_rx);
     assert!(contact_saved(&alice, &retry).await);
+}
+
+#[tokio::test]
+async fn ltc_repeated_response_is_ignored_while_the_first_is_handled() {
+    let env = TestEnv::new();
+    let alice = make_peer(&env, "ltc_repeat_alice").await;
+    let bob = make_peer(&env, "ltc_repeat_bob").await;
+
+    let state = LtcState::create(alice.clone(), &no_swarm(), None, Some(3600))
+        .await
+        .unwrap();
+    let response = contact_response(&bob, state.payload_id).await;
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(1);
+    let (event_tx, _event_rx) = mpsc::channel(8);
+    cmd_tx.send(SwarmCommand::EnableNearby).await.unwrap();
+
+    let handle = || {
+        handle_fc_response(
+            sender(&response),
+            response.clone(),
+            alice.clone(),
+            &cmd_tx,
+            &event_tx,
+        )
+    };
+    let mut first = std::pin::pin!(handle());
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert!(handle().now_or_never().is_some());
+
+    let mut commands = Vec::new();
+    let receive = async {
+        for _ in 0..3 {
+            commands.extend(cmd_rx.recv().await);
+        }
+    };
+    let (outcome, ()) = tokio::join!(first, receive);
+    outcome.unwrap();
+    assert!(matches!(
+        commands[..],
+        [
+            SwarmCommand::EnableNearby,
+            SwarmCommand::SendIfConnected { .. },
+            SwarmCommand::ContactAdded { .. },
+        ]
+    ));
+    assert_eq!(uses(&alice).await, 1);
+
+    handle().await.unwrap();
+    assert_accepted(&mut cmd_rx);
 }
 
 #[tokio::test]

@@ -5,10 +5,16 @@ use super::{
 use crate::MapKursalResult;
 use crate::{KursalError, Result};
 use futures::io::AsyncWriteExt;
-use libp2p::{Multiaddr, PeerId, multiaddr::Protocol, swarm::DialError};
+use libp2p::{Multiaddr, PeerId, Stream, StreamProtocol, multiaddr::Protocol, swarm::DialError};
+use libp2p_stream::OpenStreamError;
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::net::IpAddr;
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+
+const MEDIA_STREAM_TRIES: usize = 20;
+const MEDIA_STREAM_RETRY: Duration = Duration::from_millis(100);
 
 pub async fn is_peer_connected(cmd_tx: &mpsc::Sender<SwarmCommand>, peer_id: PeerId) -> bool {
     let (tx, rx) = oneshot::channel();
@@ -135,6 +141,31 @@ pub fn routable_multiaddrs(addresses: &[String]) -> Result<Vec<Multiaddr>> {
         }
     }
     Ok(parsed)
+}
+
+pub fn valid_routable_multiaddrs(addresses: &[String]) -> Vec<Multiaddr> {
+    addresses
+        .iter()
+        .filter_map(|address| address.parse().ok())
+        .filter(is_routable_multiaddr)
+        .collect()
+}
+
+pub async fn open_media_stream(
+    mut control: libp2p_stream::Control,
+    peer_id: PeerId,
+    protocol: StreamProtocol,
+) -> Option<Stream> {
+    for _ in 0..MEDIA_STREAM_TRIES {
+        match control.open_stream(peer_id, protocol.clone()).await {
+            Ok(stream) => return Some(stream),
+            Err(OpenStreamError::Io(err)) if err.kind() == ErrorKind::ConnectionReset => {
+                tokio::time::sleep(MEDIA_STREAM_RETRY).await;
+            }
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 pub async fn open_peer_stream(

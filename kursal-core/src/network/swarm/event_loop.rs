@@ -2,13 +2,20 @@ use super::{
     CONTRIBUTES, ConnInfo, ConnectionKind, ContributionStatus, KursalBehaviour,
     KursalBehaviourEvent, MAX_RELAY_RESERVATIONS, NetworkEvent, PeerStreams, Reachability,
     RelayCandidate,
+    connections::{
+        PeerConns, PeerDeadlines, best_kind, close_connection, schedule_duplicate_check,
+    },
     helpers::{
         any_public_address, dial_error_summary, is_circuit, is_lan_multiaddr, is_node_peer,
         is_routable_multiaddr, reserved_relay_count,
     },
     lock_peer_streams, prune_relay_candidates, relay_provider_key,
+    resend::{SentRequests, lost_its_connection},
 };
-use crate::network::kademlia::{dht_server_addresses, spawn_record_validation};
+use crate::network::{
+    autonat::{AutonatEvent, AutonatRolesEvent},
+    kademlia::{dht_server_addresses, spawn_record_validation},
+};
 use libp2p::mdns;
 use libp2p::{
     Multiaddr, PeerId, Swarm,
@@ -17,6 +24,7 @@ use libp2p::{
     swarm::{ConnectionId, SwarmEvent},
 };
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 
 fn has_public_address(swarm: &Swarm<KursalBehaviour>) -> bool {
@@ -49,52 +57,6 @@ fn penalise_circuit_listener(
     }
 }
 
-fn best_kind(
-    peer_conns: &HashMap<ConnectionId, ConnInfo>,
-    peer_id: &PeerId,
-) -> Option<ConnectionKind> {
-    peer_conns
-        .values()
-        .filter(|info| &info.peer == peer_id)
-        .map(|info| info.kind)
-        .max_by_key(|k| k.rank())
-}
-
-fn prune_duplicate_connections(
-    swarm: &mut Swarm<KursalBehaviour>,
-    peer_conns: &HashMap<ConnectionId, ConnInfo>,
-    peer_streams: &PeerStreams,
-    node_addrs: &[Multiaddr],
-    peer_id: PeerId,
-    reason: &str,
-) {
-    if is_node_peer(node_addrs, &peer_id) {
-        return;
-    }
-
-    let mut conns: Vec<(ConnectionId, ConnectionKind)> = peer_conns
-        .iter()
-        .filter_map(|(cid, info)| (info.peer == peer_id).then_some((*cid, info.kind)))
-        .collect();
-
-    if conns.len() < 2 {
-        return;
-    }
-
-    conns.sort_by_key(|(cid, kind)| {
-        let lan = peer_conns.get(cid).is_some_and(|info| info.lan);
-        (std::cmp::Reverse(kind.rank()), std::cmp::Reverse(lan), *cid)
-    });
-    let (keep, _) = conns.remove(0);
-
-    for (cid, kind) in conns {
-        log::info!("[conn] {reason}: closing {kind:?} conn {cid:?} to {peer_id}, keeping {keep:?}");
-        swarm.close_connection(cid);
-    }
-
-    lock_peer_streams(peer_streams).remove(&peer_id);
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_swarm_event(
     event: SwarmEvent<KursalBehaviourEvent>,
@@ -107,7 +69,9 @@ pub(super) async fn handle_swarm_event(
     swarm: &mut Swarm<KursalBehaviour>,
     #[allow(unused_variables)] nearby_enabled: bool,
     #[allow(unused_variables)] mdns_peers: &mut HashMap<PeerId, Multiaddr>,
-    peer_conns: &mut HashMap<ConnectionId, ConnInfo>,
+    peer_conns: &mut PeerConns,
+    duplicate_checks: &mut PeerDeadlines,
+    sent_requests: &mut SentRequests,
     peer_streams: &PeerStreams,
     validated_tx: &mpsc::Sender<libp2p::kad::Record>,
     node_addrs: &[Multiaddr],
@@ -254,24 +218,10 @@ pub(super) async fn handle_swarm_event(
                     "[dcutr] hole punch succeeded peer={} conn={connection_id:?}",
                     e.remote_peer_id
                 );
-                let lan = peer_conns.get(&connection_id).is_some_and(|info| info.lan);
-                peer_conns.insert(
-                    connection_id,
-                    ConnInfo {
-                        peer: e.remote_peer_id,
-                        kind: ConnectionKind::HolePunch,
-                        lan,
-                    },
-                );
-
-                prune_duplicate_connections(
-                    swarm,
-                    peer_conns,
-                    peer_streams,
-                    node_addrs,
-                    e.remote_peer_id,
-                    "hole punched",
-                );
+                let Some(info) = peer_conns.get_mut(&connection_id) else {
+                    return;
+                };
+                info.kind = ConnectionKind::HolePunch;
 
                 let _ = event_tx
                     .send(NetworkEvent::ConnectionEstablished {
@@ -288,7 +238,25 @@ pub(super) async fn handle_swarm_event(
             }
         },
 
-        SwarmEvent::Behaviour(KursalBehaviourEvent::AutonatClient(e)) => match e.result {
+        SwarmEvent::Behaviour(KursalBehaviourEvent::Autonat(AutonatEvent::DialBackReceived {
+            peer_id,
+            connection_id,
+        })) => {
+            let Some(info) = peer_conns.get_mut(&connection_id) else {
+                return;
+            };
+            info.probe = true;
+            log::debug!("[autonat] conn={connection_id:?} from {peer_id} is only a probe");
+
+            if let Some(via) = best_kind(peer_conns, peer_id) {
+                let _ = event_tx
+                    .send(NetworkEvent::ConnectionKindChanged { peer_id, via })
+                    .await;
+            }
+        }
+        SwarmEvent::Behaviour(KursalBehaviourEvent::Autonat(AutonatEvent::Roles(
+            AutonatRolesEvent::Client(e),
+        ))) => match e.result {
             Ok(()) => log::info!(
                 "[autonat] {} confirmed reachable by {}",
                 e.tested_addr,
@@ -374,7 +342,7 @@ pub(super) async fn handle_swarm_event(
                     e.peer,
                     e.connection
                 );
-                swarm.close_connection(e.connection);
+                close_connection(swarm, peer_conns, e.connection);
             }
         }
 
@@ -467,6 +435,9 @@ pub(super) async fn handle_swarm_event(
                     peer: peer_id,
                     kind,
                     lan,
+                    established_at: Instant::now(),
+                    probe: swarm.behaviour().autonat.is_dial_back(&connection_id),
+                    closing: false,
                 },
             );
             if let Some(candidate) = discovered_relays.get_mut(&peer_id) {
@@ -501,16 +472,9 @@ pub(super) async fn handle_swarm_event(
                 }
             }
 
-            prune_duplicate_connections(
-                swarm,
-                peer_conns,
-                peer_streams,
-                node_addrs,
-                peer_id,
-                "better path available",
-            );
+            schedule_duplicate_check(swarm, peer_conns, duplicate_checks, node_addrs, peer_id);
 
-            let via = best_kind(peer_conns, &peer_id).unwrap_or(kind);
+            let via = best_kind(peer_conns, peer_id).unwrap_or(kind);
             let _ = event_tx
                 .send(NetworkEvent::ConnectionEstablished { peer_id, via })
                 .await;
@@ -526,18 +490,18 @@ pub(super) async fn handle_swarm_event(
                 "[conn] closed peer={peer_id} conn={connection_id:?} remaining={num_established}"
             );
             lock_peer_streams(peer_streams).remove(&peer_id);
+            let requests = &mut swarm.behaviour_mut().request_response;
+            sent_requests.release(requests, peer_conns, peer_id);
 
-            if num_established == 0 {
+            if let Some(via) = best_kind(peer_conns, peer_id) {
+                log::info!("[conn] peer={peer_id} now via {via:?} after close");
+                let _ = event_tx
+                    .send(NetworkEvent::ConnectionKindChanged { peer_id, via })
+                    .await;
+            } else {
                 let _ = event_tx
                     .send(NetworkEvent::ConnectionLost { peer_id })
                     .await;
-            } else {
-                if let Some(via) = best_kind(peer_conns, &peer_id) {
-                    log::info!("[conn] peer={peer_id} now via {via:?} after close");
-                    let _ = event_tx
-                        .send(NetworkEvent::ConnectionKindChanged { peer_id, via })
-                        .await;
-                }
             }
         }
         SwarmEvent::Behaviour(KursalBehaviourEvent::RequestResponse(e)) => {
@@ -568,13 +532,30 @@ pub(super) async fn handle_swarm_event(
                         .await;
                 }
                 Event::Message {
-                    message: Message::Response { .. },
+                    message: Message::Response { request_id, .. },
                     ..
-                } => {}
-                Event::OutboundFailure { peer, error, .. } => {
+                } => sent_requests.forget(&request_id),
+                Event::OutboundFailure {
+                    peer,
+                    connection_id,
+                    request_id,
+                    error,
+                } => {
+                    if lost_its_connection(&error) {
+                        close_connection(swarm, peer_conns, connection_id);
+                        let requests = &mut swarm.behaviour_mut().request_response;
+                        if sent_requests.resend_once(requests, peer_conns, peer, &request_id) {
+                            log::info!("SendMessage to {peer} lost its connection, sending again");
+                            return;
+                        }
+                    }
+                    sent_requests.forget(&request_id);
                     log::warn!("SendMessage to {peer} failed: {error}");
                     let _ = event_tx
-                        .send(NetworkEvent::SendFailed { peer_id: peer })
+                        .send(NetworkEvent::SendFailed {
+                            peer_id: peer,
+                            still_connected: best_kind(peer_conns, peer).is_some(),
+                        })
                         .await;
                 }
                 _ => {}
@@ -611,7 +592,7 @@ pub(super) async fn handle_swarm_event(
             ..
         } => {
             if intentional_dials.contains_key(&connection_id)
-                && best_kind(peer_conns, &peer_id).is_none()
+                && best_kind(peer_conns, peer_id).is_none()
             {
                 let _ = event_tx
                     .send(NetworkEvent::ConnectionPending { peer_id })
@@ -644,7 +625,8 @@ pub(super) async fn handle_swarm_event(
             }
 
             if let Some(peer_id) = peer_id.or(intended)
-                && best_kind(peer_conns, &peer_id).is_none()
+                && best_kind(peer_conns, peer_id).is_none()
+                && !intentional_dials.values().any(|peer| *peer == peer_id)
             {
                 let _ = event_tx
                     .send(NetworkEvent::ConnectionFailed { peer_id })

@@ -96,8 +96,8 @@ async fn mdns_send_wraps_message_in_nearby_packet() {
         .unwrap();
 
     let cmd = cmd_rx.recv().await.expect("expected outbound command");
-    let SwarmCommand::SendMessage { data, .. } = cmd else {
-        panic!("expected send message command");
+    let SwarmCommand::SendOnce { data, .. } = cmd else {
+        panic!("expected send once command");
     };
 
     match NearbyPacket::deserialize(&data).unwrap() {

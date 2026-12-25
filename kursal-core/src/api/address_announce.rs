@@ -3,10 +3,10 @@ use crate::{
     api::AppEvent,
     identity::{UserId, verify_peer_binding},
     messaging::offline::update_contact,
-    network::swarm::{SwarmCommand, is_routable_multiaddr},
+    network::swarm::{SwarmCommand, valid_routable_multiaddrs},
     storage::SharedDatabase,
 };
-use libp2p::Multiaddr;
+use libp2p::PeerId;
 use tokio::sync::mpsc::Sender;
 
 pub async fn apply_address_announce(
@@ -26,6 +26,7 @@ pub async fn apply_address_announce(
         return Ok(());
     }
 
+    let announced_peer = new_peer_id.parse::<PeerId>();
     let new_addresses = addresses.clone();
     let mut previous_peer_id = None;
     if let Some(updated) = update_contact(db, user_id, |c| {
@@ -60,14 +61,11 @@ pub async fn apply_address_announce(
         }
     }
 
-    for addr_str in &addresses {
-        let Ok(addr) = addr_str.parse::<Multiaddr>() else {
-            continue;
-        };
-        if !is_routable_multiaddr(&addr) {
-            continue;
-        }
-        let _ = cmd_tx.send(SwarmCommand::Dial(addr)).await;
+    if let Ok(peer_id) = announced_peer {
+        let addresses = valid_routable_multiaddrs(&addresses);
+        let _ = cmd_tx
+            .send(SwarmCommand::DialPeer { peer_id, addresses })
+            .await;
     }
 
     Ok(())

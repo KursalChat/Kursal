@@ -10,6 +10,7 @@ mod bootstrap;
 mod call;
 #[cfg(feature = "calls")]
 mod capture;
+mod connections;
 mod contact;
 mod crypto;
 mod dht;

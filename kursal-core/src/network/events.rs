@@ -3,7 +3,7 @@ use crate::{
     KursalError, Result,
     api::{
         AppEvent, ConnectionStatus, PollTrigger, handle_incoming, poll_contact_offline,
-        resend_stale_profile,
+        poll_offline::POLL_COOLDOWN_SECS, resend_stale_profile,
     },
     contacts::Contact,
     crypto::{DEVICE_ID, messages::message_send},
@@ -21,10 +21,16 @@ use crate::{
         swarm::{ConnectionKind, NetworkEvent, Reachability, SwarmCommand},
     },
     storage::SharedDatabase,
+    sync::LockExt,
 };
 use libp2p::PeerId;
 use libsignal_protocol::ProtocolAddress;
-use std::{collections::HashMap, str::FromStr, sync::Arc};
+use std::{
+    collections::HashMap,
+    str::FromStr,
+    sync::{Arc, LazyLock, Mutex as StdMutex},
+    time::{Duration, Instant},
+};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 pub(super) async fn handle_bt_event(
@@ -565,7 +571,10 @@ pub(super) async fn handle_internal_network_event(
                 .ok();
         }
 
-        NetworkEvent::SendFailed { peer_id } => {
+        NetworkEvent::SendFailed {
+            peer_id,
+            still_connected,
+        } => {
             let peer_id_str = peer_id.to_base58();
 
             let Ok(Some(contact)) = Contact::find_by_peer_id(db, &peer_id_str) else {
@@ -574,18 +583,20 @@ pub(super) async fn handle_internal_network_event(
 
             let cmd_tx = network.lock().await.primary.cmd_tx.clone();
 
-            status_map
-                .lock()
-                .await
-                .insert(contact.user_id.clone(), ConnectionStatus::Disconnected);
+            if !still_connected {
+                status_map
+                    .lock()
+                    .await
+                    .insert(contact.user_id.clone(), ConnectionStatus::Disconnected);
 
-            app_event_tx
-                .send(AppEvent::ConnectionChange {
-                    contact_id: contact.user_id.clone(),
-                    status: ConnectionStatus::Disconnected,
-                })
-                .await
-                .ok();
+                app_event_tx
+                    .send(AppEvent::ConnectionChange {
+                        contact_id: contact.user_id.clone(),
+                        status: ConnectionStatus::Disconnected,
+                    })
+                    .await
+                    .ok();
+            }
 
             let contact_id = contact.user_id.clone();
 
@@ -604,6 +615,9 @@ pub(super) async fn handle_internal_network_event(
                 });
             }
 
+            if !offline_ping_is_due(&contact_id) {
+                return;
+            }
             let db_clone = db.clone();
             let event_tx_for_ping = app_event_tx.clone();
             tokio::task::spawn_local(async move {
@@ -616,6 +630,20 @@ pub(super) async fn handle_internal_network_event(
             });
         }
     }
+}
+
+static LAST_OFFLINE_PING: LazyLock<StdMutex<HashMap<UserId, Instant>>> =
+    LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+fn offline_ping_is_due(contact_id: &UserId) -> bool {
+    let mut last_pings = LAST_OFFLINE_PING.lock_recover();
+    let due = last_pings
+        .get(contact_id)
+        .is_none_or(|last| last.elapsed() >= Duration::from_secs(POLL_COOLDOWN_SECS));
+    if due {
+        last_pings.insert(contact_id.clone(), Instant::now());
+    }
+    due
 }
 
 async fn queue_offline_ping(

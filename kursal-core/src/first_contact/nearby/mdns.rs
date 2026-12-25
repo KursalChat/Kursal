@@ -49,7 +49,7 @@ impl NearbyTransport for MdnsTransport {
         let peer_id = PeerId::from_str(peer_id).ok_kursal(KursalError::Storage)?;
 
         self.cmd_tx
-            .send(SwarmCommand::SendMessage {
+            .send(SwarmCommand::SendOnce {
                 peer_id,
                 data: bytes,
                 addresses,

@@ -14,10 +14,12 @@ use crate::{
         },
         pin_index_set,
     },
-    network::swarm::{SwarmCommand, is_peer_connected, is_routable_multiaddr, routable_multiaddrs},
+    network::swarm::{
+        SwarmCommand, is_peer_connected, routable_multiaddrs, valid_routable_multiaddrs,
+    },
     storage::{SharedDatabase, get_local_user_id, get_timestamp_secs},
 };
-use libp2p::{Multiaddr, PeerId};
+use libp2p::PeerId;
 use libsignal_protocol::ProtocolAddress;
 use std::str::FromStr;
 use std::time::Duration;
@@ -392,21 +394,15 @@ async fn ensure_connected_brief(
         log::debug!("[send] ensure_connected: already connected to {peer_id}");
         return true;
     }
-    let mut dialed = 0usize;
-    for addr_str in known_addresses {
-        match addr_str.parse::<Multiaddr>() {
-            Ok(addr) if is_routable_multiaddr(&addr) => {
-                let _ = cmd_tx.send(SwarmCommand::Dial(addr)).await;
-                dialed += 1;
-            }
-            Ok(_) => {}
-            Err(err) => log::debug!("[send] ensure_connected: bad addr {addr_str}: {err}"),
-        }
-    }
+    let addresses = valid_routable_multiaddrs(known_addresses);
     log::info!(
-        "[send] ensure_connected: dialing {peer_id} via {dialed}/{} known addrs, waiting up to {CONNECT_WAIT_MS}ms",
+        "[send] ensure_connected: dialing {peer_id} via {}/{} known addrs, waiting up to {CONNECT_WAIT_MS}ms",
+        addresses.len(),
         known_addresses.len()
     );
+    let _ = cmd_tx
+        .send(SwarmCommand::DialPeer { peer_id, addresses })
+        .await;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(CONNECT_WAIT_MS);
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(CONNECT_POLL_MS)).await;

@@ -2,20 +2,48 @@ use super::{
     CALL_PROTOCOL, ConnInfo, ConnectionKind, ContributionStatus, FileStreamRoute, KursalBehaviour,
     MAX_RELAY_RESERVATIONS, PeerStreams, RelayCandidate, SwarmCommand, VIDEO_PROTOCOL,
     best_relay_candidates,
-    helpers::{is_routable_multiaddr, open_peer_stream, peer_of, reserved_relay_count},
+    connections::{PeerConns, best_kind, close_duplicates_now, disconnect_peer, open_connections},
+    helpers::{
+        is_circuit, is_routable_multiaddr, open_media_stream, open_peer_stream, peer_of,
+        reserved_relay_count,
+    },
     lock_peer_streams, relay_provider_key,
+    resend::SentRequests,
 };
 use libp2p::{
     Multiaddr, PeerId, Swarm,
     multiaddr::Protocol,
     swarm::{
-        ConnectionId,
+        ConnectionId, DialError,
         dial_opts::{DialOpts, PeerCondition},
     },
 };
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU8;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
+
+fn dial_contact(
+    swarm: &mut Swarm<KursalBehaviour>,
+    intentional_dials: &mut HashMap<ConnectionId, PeerId>,
+    peer_id: PeerId,
+    addresses: Vec<Multiaddr>,
+    condition: PeerCondition,
+) -> Result<(), DialError> {
+    let all_at_once = u8::try_from(addresses.len())
+        .ok()
+        .and_then(NonZeroU8::new)
+        .unwrap_or(NonZeroU8::MAX);
+    let opts = DialOpts::peer_id(peer_id)
+        .addresses(addresses)
+        .condition(condition)
+        .override_dial_concurrency_factor(all_at_once)
+        .build();
+    let connection_id = opts.connection_id();
+    swarm.dial(opts)?;
+    intentional_dials.insert(connection_id, peer_id);
+    Ok(())
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_swarm_command(
@@ -29,7 +57,8 @@ pub(super) async fn handle_swarm_command(
     nearby_enabled: &mut bool,
     stream_control: &mut libp2p_stream::Control,
     peer_streams: &PeerStreams,
-    peer_conns: &HashMap<ConnectionId, ConnInfo>,
+    peer_conns: &mut PeerConns,
+    sent_requests: &mut SentRequests,
     mdns_peers: &HashMap<PeerId, Multiaddr>,
     file_dial_attempts: &mut HashMap<(PeerId, FileStreamRoute), Instant>,
     node_addrs: &mut Vec<Multiaddr>,
@@ -38,45 +67,48 @@ pub(super) async fn handle_swarm_command(
 ) {
     match cmd {
         SwarmCommand::Shutdown | SwarmCommand::EnableNearby => {} // handled in the loop itself
-        SwarmCommand::Dial(addr) => {
-            let _ = swarm.dial(addr);
-        }
         SwarmCommand::DialLocal { peer_id, addresses } => {
-            let has_direct = peer_conns
-                .values()
-                .any(|info| info.peer == peer_id && info.kind != ConnectionKind::Relay);
+            let has_direct =
+                best_kind(peer_conns, peer_id).is_some_and(|kind| kind != ConnectionKind::Relay);
 
-            if !has_direct {
-                let opts = DialOpts::peer_id(peer_id)
-                    .addresses(addresses)
-                    .condition(PeerCondition::NotDialing)
-                    .build();
-                let connection_id = opts.connection_id();
-                match swarm.dial(opts) {
-                    Ok(()) => {
-                        intentional_dials.insert(connection_id, peer_id);
-                    }
-                    Err(err) => {
-                        log::debug!("[mDNS] local dial to {peer_id} failed: {err:?}");
-                    }
-                }
+            if !has_direct
+                && let Err(err) = dial_contact(
+                    swarm,
+                    intentional_dials,
+                    peer_id,
+                    addresses,
+                    PeerCondition::NotDialing,
+                )
+            {
+                log::debug!("[mDNS] local dial to {peer_id} failed: {err:?}");
             }
         }
         SwarmCommand::DialPeer { peer_id, addresses } => {
-            if addresses.is_empty() {
-                return;
+            let (mut circuits, direct): (Vec<_>, Vec<_>) =
+                addresses.into_iter().partition(is_circuit);
+            match best_kind(peer_conns, peer_id) {
+                None => {}
+                Some(ConnectionKind::Relay) => circuits.clear(),
+                Some(ConnectionKind::HolePunch | ConnectionKind::Direct) => return,
             }
-            let opts = DialOpts::peer_id(peer_id)
-                .addresses(addresses)
-                .condition(PeerCondition::DisconnectedAndNotDialing)
-                .build();
-            let connection_id = opts.connection_id();
-            match swarm.dial(opts) {
-                Ok(()) => {
-                    intentional_dials.insert(connection_id, peer_id);
+
+            let mut condition = if peer_conns.values().any(|info| info.peer == peer_id) {
+                PeerCondition::NotDialing
+            } else {
+                PeerCondition::DisconnectedAndNotDialing
+            };
+            for batch in [direct, circuits] {
+                if batch.is_empty() {
+                    continue;
                 }
-                Err(err) => {
-                    log::debug!("[presence] dial to {peer_id} skipped: {err:?}");
+                match dial_contact(swarm, intentional_dials, peer_id, batch, condition) {
+                    Ok(()) => condition = PeerCondition::Always,
+                    Err(err) => {
+                        log::debug!("[presence] dial to {peer_id} skipped: {err:?}");
+                        if matches!(err, DialError::DialPeerConditionFalse(_)) {
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -222,7 +254,7 @@ pub(super) async fn handle_swarm_command(
             if contact.blocked {
                 swarm.behaviour_mut().limiter.block(peer_id);
                 swarm.behaviour_mut().dcutr.disallow(&peer_id);
-                let _ = swarm.disconnect_peer_id(peer_id);
+                disconnect_peer(swarm, peer_conns, peer_id);
                 return;
             }
             swarm.behaviour_mut().limiter.protect(peer_id);
@@ -249,7 +281,7 @@ pub(super) async fn handle_swarm_command(
             if blocked {
                 behaviour.limiter.block(peer_id);
                 behaviour.dcutr.disallow(&peer_id);
-                let _ = swarm.disconnect_peer_id(peer_id);
+                disconnect_peer(swarm, peer_conns, peer_id);
             } else {
                 behaviour.limiter.unblock(&peer_id);
                 behaviour.limiter.protect(peer_id);
@@ -261,6 +293,14 @@ pub(super) async fn handle_swarm_command(
             data,
             addresses,
         } => {
+            let requests = &mut swarm.behaviour_mut().request_response;
+            sent_requests.send(requests, peer_id, data, addresses);
+        }
+        SwarmCommand::SendOnce {
+            peer_id,
+            data,
+            addresses,
+        } => {
             swarm
                 .behaviour_mut()
                 .request_response
@@ -268,10 +308,8 @@ pub(super) async fn handle_swarm_command(
         }
         SwarmCommand::SendIfConnected { peer_id, data } => {
             if swarm.is_connected(&peer_id) {
-                swarm
-                    .behaviour_mut()
-                    .request_response
-                    .send_request_with_addresses(&peer_id, data, Vec::new());
+                let requests = &mut swarm.behaviour_mut().request_response;
+                sent_requests.send(requests, peer_id, data, Vec::new());
             }
         }
         SwarmCommand::GetListenAddresses { reply_tx } => {
@@ -279,7 +317,7 @@ pub(super) async fn handle_swarm_command(
             let _ = reply_tx.send(addrs);
         }
         SwarmCommand::IsPeerConnected { peer_id, reply_tx } => {
-            let _ = reply_tx.send(swarm.is_connected(&peer_id));
+            let _ = reply_tx.send(best_kind(peer_conns, peer_id).is_some());
         }
         SwarmCommand::GetConnectedPeerCount { reply_tx } => {
             let _ = reply_tx.send(swarm.connected_peers().count());
@@ -289,17 +327,18 @@ pub(super) async fn handle_swarm_command(
             let _ = reply_tx.send(peers);
         }
         SwarmCommand::GetPeerConnectionKinds { reply_tx } => {
-            let mut best: HashMap<PeerId, ConnectionKind> = HashMap::new();
-            for info in peer_conns.values() {
+            let mut best: HashMap<PeerId, &ConnInfo> = HashMap::new();
+            for info in peer_conns.values().filter(|info| !info.closing) {
                 best.entry(info.peer)
                     .and_modify(|current| {
-                        if info.kind.rank() > current.rank() {
-                            *current = info.kind;
+                        if info.usefulness() > current.usefulness() {
+                            *current = info;
                         }
                     })
-                    .or_insert(info.kind);
+                    .or_insert(info);
             }
-            let _ = reply_tx.send(best);
+            let kinds = best.into_iter().map(|(peer, info)| (peer, info.kind));
+            let _ = reply_tx.send(kinds.collect());
         }
         SwarmCommand::DiscoverRelays => {
             for candidate in discovered_relays.values_mut() {
@@ -341,14 +380,16 @@ pub(super) async fn handle_swarm_command(
             route,
             reply,
         } => {
-            let connection = peer_conns
-                .values()
-                .filter(|info| info.peer == peer_id)
-                .find(|info| match route {
-                    FileStreamRoute::Local => info.lan && info.kind != ConnectionKind::Relay,
-                    FileStreamRoute::Direct => info.kind != ConnectionKind::Relay,
-                    FileStreamRoute::Relay => info.kind == ConnectionKind::Relay,
-                });
+            if close_duplicates_now(swarm, peer_conns, node_addrs, peer_id) {
+                let _ = reply.send(None);
+                return;
+            }
+
+            let connection = open_connections(peer_conns, peer_id).find(|(_, info)| match route {
+                FileStreamRoute::Local => info.lan && info.kind != ConnectionKind::Relay,
+                FileStreamRoute::Direct => info.kind != ConnectionKind::Relay,
+                FileStreamRoute::Relay => info.kind == ConnectionKind::Relay,
+            });
 
             if connection.is_none() {
                 let dial_addresses = match route {
@@ -386,17 +427,17 @@ pub(super) async fn handle_swarm_command(
             });
         }
         SwarmCommand::OpenCallStream { peer_id, reply } => {
-            let mut control = stream_control.clone();
+            close_duplicates_now(swarm, peer_conns, node_addrs, peer_id);
+            let control = stream_control.clone();
             tokio::spawn(async move {
-                let stream = control.open_stream(peer_id, CALL_PROTOCOL).await.ok();
-                let _ = reply.send(stream);
+                let _ = reply.send(open_media_stream(control, peer_id, CALL_PROTOCOL).await);
             });
         }
         SwarmCommand::OpenVideoStream { peer_id, reply } => {
-            let mut control = stream_control.clone();
+            close_duplicates_now(swarm, peer_conns, node_addrs, peer_id);
+            let control = stream_control.clone();
             tokio::spawn(async move {
-                let stream = control.open_stream(peer_id, VIDEO_PROTOCOL).await.ok();
-                let _ = reply.send(stream);
+                let _ = reply.send(open_media_stream(control, peer_id, VIDEO_PROTOCOL).await);
             });
         }
     }

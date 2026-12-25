@@ -21,13 +21,13 @@ use crate::{
             recv_keys_at, skip_recv_current, update_contact, update_offline,
         },
     },
-    network::swarm::{SwarmCommand, is_routable_multiaddr},
+    network::swarm::{SwarmCommand, valid_routable_multiaddrs},
     storage::{
         SharedDatabase, TABLE_FILE_TRANSFERS, filetransfer::sanitize_filename, get_timestamp_secs,
     },
     sync::LockExt,
 };
-use libp2p::Multiaddr;
+use libp2p::PeerId;
 use libsignal_protocol::ProtocolAddress;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -329,14 +329,11 @@ async fn process_bundle(
         return Ok(true);
     }
 
-    for addr_str in &inner.sender_addresses {
-        let Ok(addr) = addr_str.parse::<Multiaddr>() else {
-            continue;
-        };
-        if !is_routable_multiaddr(&addr) {
-            continue;
-        }
-        let _ = cmd_tx.send(SwarmCommand::Dial(addr)).await;
+    if let Ok(peer_id) = inner.sender_peer_id.parse::<PeerId>() {
+        let addresses = valid_routable_multiaddrs(&inner.sender_addresses);
+        let _ = cmd_tx
+            .send(SwarmCommand::DialPeer { peer_id, addresses })
+            .await;
     }
 
     Ok(true)

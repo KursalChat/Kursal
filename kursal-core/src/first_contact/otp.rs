@@ -310,9 +310,13 @@ pub async fn fetch_otp(otp: &str, db: SharedDatabase, swarm: &SwarmHandle) -> Re
                 "[otp] dialing publisher {publisher_peer} via {} addr(s)",
                 publisher_addrs.len()
             );
-            for addr in &publisher_addrs {
-                let _ = swarm.cmd_tx.send(SwarmCommand::Dial(addr.clone())).await;
-            }
+            let _ = swarm
+                .cmd_tx
+                .send(SwarmCommand::DialPeer {
+                    peer_id: publisher_peer,
+                    addresses: publisher_addrs.clone(),
+                })
+                .await;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
             while tokio::time::Instant::now() < deadline {
                 tokio::time::sleep(Duration::from_millis(250)).await;

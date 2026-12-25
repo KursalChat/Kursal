@@ -5,6 +5,7 @@ use crate::{
     first_contact::FileTransferMessage,
     identity::TransportIdentity,
     network::{
+        autonat::Autonat,
         bootstrap::bootstrap_peers,
         kademlia::{KAD_MAX_PACKET, KAD_PROTOCOL, KAD_VALIDATED_QUEUE, KursalKadStore},
         limiter::{ConnectionLimiter, MAX_TRANSIENT_CONNECTIONS},
@@ -31,19 +32,25 @@ use tokio::sync::{mpsc, oneshot};
 mod behaviour;
 mod codec;
 mod commands;
+mod connections;
 mod event_loop;
 mod helpers;
+mod resend;
 
 pub use behaviour::{KursalBehaviour, KursalBehaviourEvent};
 pub use codec::KursalMsgCodec;
+pub use connections::{ConnectionChoice, PeerConns, PeerDeadlines, choose_connection};
 pub use helpers::{
     any_public_address, get_all_listen_addrs, get_connected_peer_count, get_connected_peers,
     get_contribution, get_listen_addrs, get_peer_connection_kinds, is_circuit, is_lan_multiaddr,
     is_peer_connected, is_routable_multiaddr, open_peer_stream, routable_multiaddrs,
+    valid_routable_multiaddrs,
 };
 
 use commands::handle_swarm_command;
+use connections::close_due_duplicates;
 use event_loop::handle_swarm_event;
+use resend::SentRequests;
 
 pub const STREAM_PROTOCOL: StreamProtocol = StreamProtocol::new("/kursal/transfer/1.0.0");
 pub const CALL_PROTOCOL: StreamProtocol = StreamProtocol::new("/kursal/call/1.0.0");
@@ -132,7 +139,6 @@ pub fn lock_peer_streams(
 
 #[allow(clippy::large_enum_variant)]
 pub enum SwarmCommand {
-    Dial(Multiaddr),
     DialLocal {
         peer_id: PeerId,
         addresses: Vec<Multiaddr>,
@@ -147,6 +153,11 @@ pub enum SwarmCommand {
         reply_tx: oneshot::Sender<std::result::Result<(), String>>,
     },
     SendMessage {
+        peer_id: PeerId,
+        data: Vec<u8>,
+        addresses: Vec<Multiaddr>,
+    },
+    SendOnce {
         peer_id: PeerId,
         data: Vec<u8>,
         addresses: Vec<Multiaddr>,
@@ -240,6 +251,15 @@ pub struct ConnInfo {
     pub peer: PeerId,
     pub kind: ConnectionKind,
     pub lan: bool,
+    pub established_at: Instant,
+    pub probe: bool,
+    pub closing: bool,
+}
+
+impl ConnInfo {
+    pub fn usefulness(&self) -> (bool, u8) {
+        (!self.probe, self.kind.rank())
+    }
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -298,6 +318,7 @@ pub enum NetworkEvent {
     },
     SendFailed {
         peer_id: PeerId,
+        still_connected: bool,
     },
     ReachabilityChanged {
         reachability: Reachability,
@@ -404,13 +425,7 @@ impl SwarmHandle {
                     Toggle::from(None)
                 };
 
-                let autonat_client = libp2p::autonat::v2::client::Behaviour::default();
-
-                let autonat_server = if CONTRIBUTES {
-                    Toggle::from(Some(libp2p::autonat::v2::server::Behaviour::default()))
-                } else {
-                    Toggle::from(None)
-                };
+                let autonat = Autonat::new(CONTRIBUTES);
 
                 let streaming = libp2p_stream::Behaviour::new();
 
@@ -434,8 +449,7 @@ impl SwarmHandle {
                     relay,
                     relay_server,
                     dcutr,
-                    autonat_client,
-                    autonat_server,
+                    autonat,
                     kad,
                     mdns,
                     identify,
@@ -525,7 +539,9 @@ impl SwarmHandle {
             let mut listen_addresses: HashSet<Multiaddr> = HashSet::new();
             let mut nearby_enabled = false;
             let mut mdns_peers: HashMap<PeerId, Multiaddr> = HashMap::new();
-            let mut peer_conns: HashMap<ConnectionId, ConnInfo> = HashMap::new();
+            let mut peer_conns = PeerConns::new();
+            let mut duplicate_checks = PeerDeadlines::default();
+            let mut sent_requests = SentRequests::default();
             let mut file_dial_attempts: HashMap<(PeerId, FileStreamRoute), Instant> =
                 HashMap::new();
             let mut discovered_relays: HashMap<PeerId, RelayCandidate> = HashMap::new();
@@ -563,7 +579,9 @@ impl SwarmHandle {
 
             loop {
                 tokio::select! {
-                    event = swarm.select_next_some() => handle_swarm_event(event, &event_tx, &mut pending_queries, &mut pending_puts, &mut pending_dials, &mut intentional_dials, &mut listen_addresses, &mut swarm, nearby_enabled, &mut mdns_peers, &mut peer_conns, &peer_streams, &validated_tx, &node_addrs, &mut discovered_relays, &mut circuit_listeners, &mut contribution).await,
+                    event = swarm.select_next_some() => handle_swarm_event(event, &event_tx, &mut pending_queries, &mut pending_puts, &mut pending_dials, &mut intentional_dials, &mut listen_addresses, &mut swarm, nearby_enabled, &mut mdns_peers, &mut peer_conns, &mut duplicate_checks, &mut sent_requests, &peer_streams, &validated_tx, &node_addrs, &mut discovered_relays, &mut circuit_listeners, &mut contribution).await,
+                    () = duplicate_checks.wait_for_next() => close_due_duplicates(&mut swarm, &mut peer_conns, &mut duplicate_checks, &node_addrs),
+                    () = sent_requests.wait_for_hold_limit() => sent_requests.release_overdue(&mut swarm.behaviour_mut().request_response, Instant::now()),
                     Some(record) = validated_rx.recv() => {
                         if let Err(err) = swarm.behaviour_mut().kad.store_mut().put(record) {
                             log::debug!("[kad] validated record not stored: {err:?}");
@@ -580,7 +598,7 @@ impl SwarmHandle {
 
                                 log::info!("Nearby enabled ({} known mdns peers)", mdns_peers.len());
                             },
-                            Some(cmd) => handle_swarm_command(cmd, &mut swarm, &mut pending_queries, &mut pending_puts, &mut pending_dials, &mut intentional_dials, &mut listen_addresses, &mut nearby_enabled, &mut stream_control, &peer_streams, &peer_conns, &mdns_peers, &mut file_dial_attempts, &mut node_addrs, &mut discovered_relays, &contribution).await,
+                            Some(cmd) => handle_swarm_command(cmd, &mut swarm, &mut pending_queries, &mut pending_puts, &mut pending_dials, &mut intentional_dials, &mut listen_addresses, &mut nearby_enabled, &mut stream_control, &peer_streams, &mut peer_conns, &mut sent_requests, &mdns_peers, &mut file_dial_attempts, &mut node_addrs, &mut discovered_relays, &contribution).await,
                             None => break
                         }
                     }

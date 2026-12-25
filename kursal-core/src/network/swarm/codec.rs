@@ -3,6 +3,8 @@ use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use libp2p::{StreamProtocol, request_response};
 use std::io;
 
+const MAX_RESPONSE_SIZE: u64 = 1024;
+
 #[derive(Clone, Default)]
 pub struct KursalMsgCodec;
 
@@ -61,12 +63,23 @@ impl request_response::Codec for KursalMsgCodec {
     async fn read_response<T>(
         &mut self,
         _protocol: &Self::Protocol,
-        _io: &mut T,
+        io: &mut T,
     ) -> io::Result<Self::Response>
     where
         T: AsyncRead + Unpin + Send,
     {
-        Ok(vec![])
+        let mut response = Vec::new();
+        io.take(MAX_RESPONSE_SIZE + 1)
+            .read_to_end(&mut response)
+            .await?;
+
+        if response.len() as u64 > MAX_RESPONSE_SIZE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "response too large",
+            ));
+        }
+        Ok(response)
     }
 
     async fn write_response<T>(

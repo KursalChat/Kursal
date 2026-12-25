@@ -22,6 +22,7 @@ use libp2p::PeerId;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{Mutex, mpsc};
 
+pub mod autonat;
 pub mod bootstrap;
 pub mod dcutr_gate;
 pub mod dht;

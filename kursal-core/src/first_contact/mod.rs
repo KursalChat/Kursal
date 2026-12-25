@@ -52,6 +52,24 @@ fn fc_replay_remember(hash: [u8; 32]) {
     cache.push_back(hash);
 }
 
+static RESPONSES_IN_FLIGHT: LazyLock<StdMutex<HashSet<[u8; 32]>>> =
+    LazyLock::new(|| StdMutex::new(HashSet::new()));
+
+struct ResponseInFlight([u8; 32]);
+
+impl ResponseInFlight {
+    fn begin(hash: [u8; 32]) -> Option<Self> {
+        let first = RESPONSES_IN_FLIGHT.lock_recover().insert(hash);
+        first.then(|| Self(hash))
+    }
+}
+
+impl Drop for ResponseInFlight {
+    fn drop(&mut self) {
+        RESPONSES_IN_FLIGHT.lock_recover().remove(&self.0);
+    }
+}
+
 static HANDSHAKES: LazyLock<StdMutex<HashSet<UserId>>> =
     LazyLock::new(|| StdMutex::new(HashSet::new()));
 
@@ -224,6 +242,12 @@ pub async fn handle_fc_response(
     event_tx: &mpsc::Sender<AppEvent>,
 ) -> Result<()> {
     let response_hash: [u8; 32] = Sha256::digest(bincode::serialize(&response)?).into();
+    let Some(_in_flight) = ResponseInFlight::begin(response_hash) else {
+        log::info!(
+            "[fc] ignoring a repeated ContactResponse, the first one is still being handled"
+        );
+        return Ok(());
+    };
     if fc_replay_contains(&response_hash) {
         log::warn!("[fc] ignoring replayed ContactResponse (seen recently)");
         let sender = Contact::find_by_peer_id(&db, &from.to_base58())?;
