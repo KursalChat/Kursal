@@ -81,6 +81,8 @@ pub struct FileDetailsDto {
     pub filename: String,
     pub size_bytes: u64,
     pub autodownload_path: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, ToSchema)]
@@ -105,6 +107,14 @@ pub struct PinDetailsDto {
 
 #[derive(Serialize, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplyPreviewDto {
+    pub direction: String,
+    pub content: String,
+    pub file_details: Option<FileDetailsDto>,
+}
+
+#[derive(Serialize, Clone, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct MessageResponse {
     pub id: String,
     pub contact_id: String,
@@ -114,6 +124,7 @@ pub struct MessageResponse {
     pub timestamp: u64,
     pub received_timestamp: u64,
     pub reply_to: Option<String>,
+    pub reply_preview: Option<ReplyPreviewDto>,
     pub edited: bool,
     pub pinned: bool,
     pub reactions: Vec<ReactionResponse>,
@@ -144,6 +155,8 @@ impl From<StoredMessage> for MessageResponse {
                 filename: f.filename.clone(),
                 size_bytes: f.size_bytes,
                 autodownload_path: None,
+                width: None,
+                height: None,
             }),
             _ => None,
         };
@@ -211,6 +224,7 @@ impl From<StoredMessage> for MessageResponse {
             timestamp: value.id.timestamp_secs(),
             received_timestamp: value.timestamp,
             reply_to,
+            reply_preview: None,
             edited: value.edited,
             pinned: value.pinned,
             reactions: db_reactions,

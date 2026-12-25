@@ -145,6 +145,49 @@ pub async fn send_message_tracked(
         contact.known_addresses.len()
     );
 
+    let msg_id = content.message_id();
+    let content = if let Some(id) = msg_id
+        && matches!(
+            content,
+            KursalMessage::Text(_) | KursalMessage::FileOffer(_) | KursalMessage::CallRecord(_)
+        ) {
+        let stored = StoredMessage {
+            id,
+            status: MessageStatus::Sending,
+            direction: Direction::Sent,
+            timestamp: match &content {
+                KursalMessage::Text(text) => text.timestamp,
+                _ => now,
+            },
+            contact_id: contact.user_id.clone(),
+            payload: content,
+            raw_ciphertext: Some(ciphertext.clone()),
+            edited: false,
+            pinned: false,
+            reactions: Vec::with_capacity(0),
+        };
+        stored.save(&db)?;
+        if let Some(tx) = app_event_tx {
+            tx.send(AppEvent::MessageSent { message: stored })
+                .await
+                .ok();
+        }
+        if deliver_direct {
+            crate::messaging::offline::schedule_direct_ack_deadline(
+                contact.user_id.clone(),
+                id,
+                now,
+                cmd_tx.clone(),
+                db.clone(),
+                app_event_tx.cloned(),
+            )
+            .await;
+        }
+        None
+    } else {
+        Some(content)
+    };
+
     if deliver_direct {
         let wire = WireMessage::Encrypted(ciphertext.clone());
         cmd_tx
@@ -161,20 +204,39 @@ pub async fn send_message_tracked(
         return Ok((None, false));
     } else {
         log::info!("[send] -> offline queue kind={kind} msg_id={msg_id_dbg}");
-        queue_for_offline(
+        if let Err(err) = queue_for_offline(
             &contact.user_id,
-            content.message_id(),
+            msg_id,
             ciphertext.clone(),
             cmd_tx,
             db.clone(),
             app_event_tx,
         )
-        .await?;
-        notify_queued_offline(app_event_tx, &contact.user_id, content.message_id()).await;
+        .await
+        {
+            if content.is_none()
+                && let Some(id) = msg_id
+                && StoredMessage::set_failed(&db, &contact.user_id, &id).unwrap_or(false)
+                && let Some(tx) = app_event_tx
+            {
+                tx.send(AppEvent::MessageFailed {
+                    contact_id: contact.user_id.clone(),
+                    message_ids: vec![id],
+                })
+                .await
+                .ok();
+            }
+            return Err(err);
+        }
+        notify_queued_offline(app_event_tx, &contact.user_id, msg_id).await;
         log::info!("[send] notified queued-offline kind={kind} msg_id={msg_id_dbg}");
     }
 
     let queued_offline = !deliver_direct;
+
+    let Some(content) = content else {
+        return Ok((msg_id, queued_offline));
+    };
 
     if queued_offline
         && matches!(
@@ -269,55 +331,7 @@ pub async fn send_message_tracked(
         return Ok((None, queued_offline));
     }
 
-    let Some(msg_id) = content.message_id() else {
-        return Ok((None, queued_offline));
-    };
-
-    if matches!(
-        content,
-        KursalMessage::DeliveryReceipt(_)
-            | KursalMessage::FileAccept(_)
-            | KursalMessage::CallSignal(_)
-    ) {
-        return Ok((Some(msg_id), queued_offline));
-    }
-
-    let stored = StoredMessage {
-        id: msg_id,
-        status: MessageStatus::Sending,
-        direction: Direction::Sent,
-        timestamp: match &content {
-            KursalMessage::Text(text) => text.timestamp,
-            _ => now,
-        },
-        contact_id: contact.user_id.clone(),
-        payload: content,
-        raw_ciphertext: Some(ciphertext.clone()),
-        edited: false,
-        pinned: false,
-        reactions: Vec::with_capacity(0),
-    };
-
-    stored.save(&db)?;
-    if let Some(tx) = app_event_tx {
-        tx.send(AppEvent::MessageSent { message: stored })
-            .await
-            .ok();
-    }
-
-    if deliver_direct {
-        crate::messaging::offline::schedule_direct_ack_deadline(
-            contact.user_id.clone(),
-            msg_id,
-            now,
-            cmd_tx.clone(),
-            db.clone(),
-            app_event_tx.cloned(),
-        )
-        .await;
-    }
-
-    Ok((Some(msg_id), queued_offline))
+    Ok((msg_id, queued_offline))
 }
 
 async fn ensure_connected_brief(

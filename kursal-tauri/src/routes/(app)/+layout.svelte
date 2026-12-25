@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
+  import { goto, onNavigate } from '$app/navigation';
   import { log } from '#lib/utils/log.js';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { listen } from '@tauri-apps/api/event';
-  import { Menu } from '@lucide/svelte';
+  import { listenTo } from '#lib/api/events.js';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';
   import { profileState } from '#lib/state/profile.svelte.js';
   import { networkState } from '#lib/state/network.svelte.js';
   import { pinnedConvosState } from '#lib/state/pinnedConvos.svelte.js';
   import Sidebar from '#lib/components/Sidebar.svelte';
+  import PageCrash from '#lib/components/PageCrash.svelte';
   import AutostartPrompt from '#lib/components/AutostartPrompt.svelte';
   import WinstonTip from '#lib/components/WinstonTip.svelte';
   import CommandPalette from '#lib/components/CommandPalette.svelte';
@@ -20,8 +20,15 @@
   import CallPill from '#lib/components/CallPill.svelte';
   import { callState } from '#lib/state/call.svelte.js';
   import { setBadgeCount, setTrayUnread } from '#lib/api/window.js';
-  import { uiState } from '#lib/state/ui.svelte.js';
-  import type { ContactRemovedPayload } from '#lib/types.js';
+  import { viewport } from '#lib/state/viewport.svelte.js';
+  import { overlays } from '#lib/state/overlays.svelte.js';
+  import { stack, popTo } from '#lib/state/stack.svelte.js';
+  import { swipe, type SwipeMove, type SwipeRelease } from '#lib/utils/gestures.js';
+  import { isTyping } from '#lib/utils/isTyping.js';
+  import { forgetContact } from '#lib/utils/contactActions.js';
+  import { project } from '#lib/utils/motion.js';
+  import * as haptics from '#lib/utils/haptics.js';
+  import { routeTransition } from '#lib/utils/routeTransition.js';
   import { t, dateLocale } from '#lib/i18n/index.js';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { confirmDialog } from '#lib/state/confirm.svelte.js';
@@ -69,13 +76,7 @@
       await profileState.load();
 
       try {
-        const fn = await listen<ContactRemovedPayload>('contact_removed', (e) => {
-          const removedId = e.payload.contactId;
-          contactsState.remove(removedId);
-          if (currentChatId === removedId) {
-            goto('/', { replaceState: true });
-          }
-        });
+        const fn = await listenTo('contact_removed', (p) => void forgetContact(p.contactId));
         if (disposed) fn();
         else unlisten = fn;
       } catch (e) {
@@ -112,36 +113,25 @@
     const nextIdx =
       idx === -1 ? (dir > 0 ? 0 : list.length - 1) : (idx + dir + list.length) % list.length;
     const next = list[nextIdx];
-    if (next) {
-      uiState.mobileSidebarOpen = false;
-      goto('/chat/' + next.userId);
-    }
-  }
-
-  function isTyping() {
-    const el = document.activeElement;
-    return (
-      el instanceof HTMLInputElement ||
-      el instanceof HTMLTextAreaElement ||
-      (el instanceof HTMLElement && el.isContentEditable)
-    );
+    if (next) goto('/chat/' + next.userId);
   }
 
   function onGlobalKey(e: KeyboardEvent) {
     const mod = e.metaKey || e.ctrlKey;
+    if (callState.fullscreen) return;
 
     if (mod && !e.altKey && e.key.toLowerCase() === 'k') {
       if (e.shiftKey) return;
       e.preventDefault();
-      commandOpen = !commandOpen;
+      if (commandOpen || !overlays.open) commandOpen = !commandOpen;
       return;
     }
     if (mod && e.key === '/') {
       e.preventDefault();
-      helpOpen = !helpOpen;
+      if (helpOpen || !overlays.open) helpOpen = !helpOpen;
       return;
     }
-    if (commandOpen || helpOpen) return;
+    if (commandOpen || helpOpen || overlays.open) return;
 
     // Option+digit types { [ ] } | on German and French layouts, so the jump-to-
     // conversation shortcut has to stay out of focused text fields.
@@ -155,10 +145,7 @@
       } else if (!e.shiftKey && !isTyping() && /^Digit[1-9]$/.test(e.code)) {
         e.preventDefault();
         const c = sortedContacts[Number(e.code.slice(5)) - 1];
-        if (c) {
-          uiState.mobileSidebarOpen = false;
-          goto('/chat/' + c.userId);
-        }
+        if (c) goto('/chat/' + c.userId);
       }
     }
   }
@@ -167,41 +154,68 @@
     window.addEventListener('keydown', onGlobalKey);
     return () => window.removeEventListener('keydown', onGlobalKey);
   });
+
+  onNavigate(routeTransition);
+
+  // Compact screens stack every page over the conversation list, which is home.
+  const pushed = $derived(page.url.pathname !== '/');
+  const stackProgress = $derived(
+    stack.leaving || !pushed ? 0 : stack.drag === null ? 1 : 1 - stack.drag
+  );
+
+  let contentEl = $state<HTMLElement | null>(null);
+
+  function onBackMove({ dx }: SwipeMove) {
+    const width = contentEl?.offsetWidth || window.innerWidth;
+    stack.drag = Math.min(Math.max(dx / width, 0), 1);
+  }
+
+  function onBackEnd({ dx, vx }: SwipeRelease) {
+    const width = contentEl?.offsetWidth || window.innerWidth;
+    stack.drag = null;
+    if (dx + project(vx) * 0.3 < width * 0.4 && vx < 0.5) return;
+    void haptics.impact('light');
+    void popTo('/');
+  }
 </script>
 
-<div class="shell" class:chat-active={!!currentChatId}>
-  <div
-    class="backdrop"
-    class:shown={uiState.mobileSidebarOpen}
-    style={uiState.sidebarDrag !== null ? `opacity: ${uiState.sidebarDrag}; transition: none;` : ''}
-    onclick={() => (uiState.mobileSidebarOpen = false)}
-    aria-hidden="true"
-  ></div>
+{#snippet offlineBanner()}
+  <div class="offline-banner" role="status" data-tauri-drag-region>
+    <span class="offline-dot"></span>
+    <span>{t('layout.bannerOffline')}</span>
+  </div>
+{/snippet}
 
-  <div class="mobile-bar" class:hidden={!!currentChatId} data-tauri-drag-region="deep">
-    <button
-      class="mobile-menu"
-      onclick={() => (uiState.mobileSidebarOpen = true)}
-      aria-label={t('layout.openMenu')}
-      data-tour="mobile-menu"
-    >
-      <Menu size={22} />
-    </button>
-    <button class="mobile-title" onclick={() => goto('/')}>
-      {t('layout.appName')}<span class="prompt">:~$</span>
-    </button>
+<div class={['shell', { dragging: stack.drag !== null }]} style:--stack={stackProgress}>
+  <div class={['home-pane', { offline: isOffline }]} inert={viewport.compact && pushed}>
+    {#if isOffline && viewport.compact}
+      {@render offlineBanner()}
+    {/if}
+    <Sidebar contacts={sortedContacts} {currentChatId} onOpenCommand={() => (commandOpen = true)} />
   </div>
 
-  <Sidebar contacts={sortedContacts} {currentChatId} onOpenCommand={() => (commandOpen = true)} />
-
-  <main class="content" class:offline={isOffline}>
+  <main
+    class={['content', { offline: isOffline }]}
+    inert={viewport.compact && !pushed}
+    bind:this={contentEl}
+    {@attach swipe(() => ({
+      edge: 24,
+      direction: 1,
+      enabled: viewport.compact && pushed && !stack.leaving,
+      canStart: () => !overlays.open,
+      onMove: onBackMove,
+      onEnd: onBackEnd,
+    }))}
+  >
     {#if isOffline}
-      <div class="offline-banner" role="status" data-tauri-drag-region>
-        <span class="offline-dot"></span>
-        <span>{t('layout.bannerOffline')}</span>
-      </div>
+      {@render offlineBanner()}
     {/if}
-    {@render children()}
+    <svelte:boundary onerror={(e) => log.error('Page crashed:', e)}>
+      {@render children()}
+      {#snippet failed(error, reset)}
+        <PageCrash {error} {reset} />
+      {/snippet}
+    </svelte:boundary>
   </main>
 </div>
 
@@ -231,8 +245,8 @@
     justify-content: center;
     gap: 8px;
     padding: 6px max(12px, var(--safe-right)) 6px max(12px, var(--safe-left));
-    background: var(--warning, #f59e0b);
-    color: #1a1300;
+    background: var(--warning);
+    color: var(--on-warning);
     font-size: 12.5px;
     font-weight: 600;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
@@ -247,7 +261,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #1a1300;
+    background: var(--on-warning);
     animation: offline-dot-pulse 1.6s ease-in-out infinite;
   }
   @keyframes offline-banner-in {
@@ -270,22 +284,8 @@
     }
   }
 
-  .backdrop {
-    display: none;
-  }
-  .mobile-bar {
-    display: none;
-  }
-
-  .mobile-bar :global(button),
-  .mobile-title {
-    -webkit-app-region: no-drag;
-  }
-
-  .prompt {
-    color: var(--accent);
-    font-weight: 600;
-    font-family: var(--font-mono);
+  .home-pane {
+    display: contents;
   }
 
   .content {
@@ -304,87 +304,56 @@
     padding-top: calc(30px + var(--safe-top));
   }
 
+  @media (min-width: 769px) {
+    :global(html[data-vt='route']) .content {
+      view-transition-name: page;
+    }
+  }
+
   @media (max-width: 768px) {
-    .backdrop {
-      display: block;
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.6);
-      z-index: 50;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.2s ease;
+    .shell {
+      position: relative;
     }
-    .backdrop.shown {
-      opacity: 1;
-      pointer-events: auto;
-    }
-
-    .mobile-bar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: calc(var(--header-height) + var(--safe-top));
-      padding: var(--safe-top) max(6px, var(--safe-right)) 0 max(6px, var(--safe-left));
-      background: var(--panel);
-      backdrop-filter: blur(20px) saturate(140%);
-      -webkit-backdrop-filter: blur(20px) saturate(140%);
-      border-bottom: 1px solid var(--border);
-      z-index: 30;
-    }
-    .mobile-bar.hidden {
-      display: none;
-    }
-    :global(html.mac) .mobile-bar {
-      padding-left: 78px;
-    }
-    .mobile-menu {
-      width: 40px;
-      height: 40px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--text-primary);
-      border-radius: var(--radius-md);
-    }
-    .mobile-menu:active {
-      background: var(--bg-hover);
-    }
-    .mobile-title {
+    .home-pane,
+    .content {
       position: absolute;
-      left: 50%;
-      top: var(--safe-top);
-      bottom: 0;
-      transform: translateX(-50%);
-      display: flex;
-      align-items: center;
-      padding: 0 10px;
-      font-size: 16px;
-      font-weight: 700;
+      inset: 0;
+      transition: transform var(--dur-slow) var(--ease-out);
     }
-
+    .home-pane {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-secondary);
+      transform: translateX(calc(var(--stack) * -28%));
+    }
+    .home-pane::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: #000;
+      opacity: calc(var(--stack) * 0.4);
+      pointer-events: none;
+      transition: opacity var(--dur-slow) var(--ease-out);
+    }
     .content {
       width: 100%;
+      background: var(--bg-primary);
+      transform: translateX(calc((1 - var(--stack)) * 100%));
+      box-shadow: -12px 0 32px rgba(0, 0, 0, calc(var(--stack) * 0.35));
     }
-    .shell:not(.chat-active) .content {
-      padding-top: calc(var(--header-height) + var(--safe-top));
+    .shell.dragging .home-pane,
+    .shell.dragging .home-pane::after,
+    .shell.dragging .content {
+      transition: none;
     }
-    .shell:not(.chat-active) .content.offline {
-      padding-top: calc(var(--header-height) + 30px + var(--safe-top));
-    }
-    .shell.chat-active .content.offline {
+
+    .home-pane.offline,
+    .content.offline {
       padding-top: 30px;
     }
-    .shell.chat-active .offline-banner {
+    .offline-banner {
       top: 0;
       padding-top: calc(6px + var(--safe-top));
-    }
-    .shell:not(.chat-active) .offline-banner {
-      top: calc(var(--header-height) + var(--safe-top));
     }
   }
 </style>

@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { Menu, ShieldAlert, Search, Radio, Phone } from '@lucide/svelte';
+  import { ChevronLeft, ShieldAlert, Search, Radio, Phone } from '@lucide/svelte';
   import Avatar from '#lib/components/Avatar.svelte';
+  import IconButton from '#lib/components/IconButton.svelte';
   import OfflineSyncIndicator from '#lib/components/OfflineSyncIndicator.svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { callState } from '#lib/state/call.svelte.js';
-  import { uiState } from '#lib/state/ui.svelte.js';
+  import { navigateUp } from '#lib/state/overlays.svelte.js';
   import type { ContactResponse } from '#lib/types.js';
   import { t } from '#lib/i18n/index.js';
   import { connectionLabel } from '#lib/utils/connectionLabel.js';
+  import { viewport } from '#lib/state/viewport.svelte.js';
 
   interface Props {
     contact: ContactResponse;
@@ -22,27 +24,38 @@
   const status = $derived(contactsState.connectionStatus[contact.userId] ?? 'disconnected');
 
   const statusLabel = $derived(connectionLabel(status, contactsState.lastSeenAt(contact.userId)));
+  // Phones keep only the call button here. The rest lives in the profile sheet.
+  const compact = $derived(viewport.compact);
 </script>
 
 <header class="chat-header" data-tauri-drag-region="deep">
   <div class="header-left">
-    <button
-      class="menu-btn"
-      onclick={() => (uiState.mobileSidebarOpen = true)}
-      aria-label={t('chat.header.openSidebar')}
-    >
-      <Menu size={20} />
+    <button class="menu-btn" onclick={navigateUp} aria-label={t('common.back')}>
+      <ChevronLeft size={22} />
     </button>
     <button
       class="header-profile"
       onclick={onOpenProfile}
-      aria-label={t('chat.header.viewProfile')}
+      aria-label={
+        compact && !contact.verified
+          ? t('chat.header.viewProfileUnverified')
+          : t('chat.header.viewProfile')
+      }
     >
-      <Avatar name={contact.displayName} src={contact.avatarPath} size={34} {status} showStatus />
+      <span class="header-avatar">
+        <Avatar name={contact.displayName} src={contact.avatarPath} size={34} {status} showStatus />
+        {#if compact && !contact.verified}
+          <span class="unverified-badge" aria-hidden="true"><ShieldAlert size={10} /></span>
+        {/if}
+      </span>
       <div class="header-info">
         <div class="header-name-row">
           <span class="header-name">{contact.displayName}</span>
-          {#if contactsState.aliasFor(contact.userId) && contact.profileName && contact.profileName !== contact.displayName}
+          {#if
+            contactsState.aliasFor(contact.userId) &&
+            contact.profileName &&
+            contact.profileName !== contact.displayName
+          }
             <span class="header-real-name">~ {contact.profileName}</span>
           {/if}
         </div>
@@ -54,27 +67,31 @@
     </button>
   </div>
   <div class="header-right">
-    <button
-      class="icon-btn"
+    <IconButton
+      icon={Phone}
+      label={t('chat.call.startCall')}
+      size={17}
+      box={36}
       onclick={() => callState.start(contact.userId)}
       disabled={callState.status !== 'idle'}
-      title={t('chat.call.startCall')}
-      aria-label={t('chat.call.startCall')}
-    >
-      <Phone size={17} />
-    </button>
-    <button class="icon-btn" onclick={onSearch} aria-label={t('chat.header.search')}>
-      <Search size={17} />
-    </button>
-    <button
-      class="icon-btn"
-      onclick={onOpenConnection}
-      title={t('chat.header.connectionInfo')}
-      aria-label={t('chat.header.connectionInfo')}
-    >
-      <Radio size={17} />
-    </button>
-    {#if !contact.verified}
+    />
+    {#if !compact}
+      <IconButton
+        icon={Search}
+        label={t('chat.header.search')}
+        size={17}
+        box={36}
+        onclick={onSearch}
+      />
+      <IconButton
+        icon={Radio}
+        label={t('chat.header.connectionInfo')}
+        size={17}
+        box={36}
+        onclick={onOpenConnection}
+      />
+    {/if}
+    {#if !contact.verified && !compact}
       <button
         class="verify-btn"
         title={t('chat.header.verifyIdentity')}
@@ -132,6 +149,12 @@
     .menu-btn {
       display: flex;
     }
+    .header-left {
+      flex: 1;
+    }
+    .header-profile {
+      max-width: 100%;
+    }
     :global(html.mac) .chat-header {
       padding-left: 78px;
     }
@@ -147,6 +170,24 @@
     min-width: 0;
     max-width: min(320px, 60vw);
     -webkit-app-region: no-drag;
+  }
+  .header-avatar {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+  }
+  .unverified-badge {
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--warning);
+    color: var(--on-warning);
+    box-shadow: 0 0 0 2px var(--bg-secondary);
   }
   @media (hover: hover) {
     .header-profile:hover {
@@ -221,19 +262,6 @@
     display: flex;
     gap: 4px;
     -webkit-app-region: no-drag;
-  }
-  .icon-btn {
-    width: 36px;
-    height: 36px;
-  }
-  @media (hover: hover) {
-    .icon-btn:hover {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-    }
-  }
-  .icon-btn:active {
-    transform: scale(0.95);
   }
   .verify-btn {
     width: 36px;

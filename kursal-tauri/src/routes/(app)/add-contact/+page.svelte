@@ -14,6 +14,11 @@
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { notifications } from '#lib/state/notifications.svelte.js';
   import { errorText, parseError, notifyError } from '#lib/utils/errors.js';
+  import { ltcImportErrorText } from '#lib/utils/ltcErrors.js';
+  import { notifyContactAdded } from '#lib/utils/contactActions.js';
+  import { nearbyState } from '#lib/state/nearby.svelte.js';
+  import { decodeLtcPayload, ltcLinkPayload } from '#lib/utils/ltcLink.js';
+  import { isImeKey } from '#lib/utils/ime.js';
   import { isMobile } from '#lib/api/window.js';
   import Button from '#lib/components/Button.svelte';
   import NearbyStrip from '#lib/components/NearbyStrip.svelte';
@@ -21,6 +26,8 @@
   import OtpWordCheck from '#lib/components/OtpWordCheck.svelte';
   import LtcRow from '#lib/components/LtcRow.svelte';
   import { t } from '#lib/i18n/index.js';
+  import { layer } from '#lib/state/overlays.svelte.js';
+  import type { ContactResponse } from '#lib/types.js';
 
   const OTP_LINK_PREFIX = 'kursal://otp/';
   const OTP_WORD_COUNT = 8;
@@ -54,6 +61,10 @@
       .filter(Boolean)
       .slice(0, OTP_WORD_COUNT)
       .join(' ');
+  }
+
+  function normalizeInvite(value: string): string {
+    return ltcLinkPayload(value) === null ? normalizeOtp(value) : value.trim();
   }
 
   function typedWords(): string[] | null {
@@ -147,7 +158,7 @@
   // to the wordlist alphabet. The element is rewritten directly to keep the caret put.
   function sanitizeInvite(el: HTMLTextAreaElement) {
     const raw = el.value;
-    if (raw.trimStart().startsWith(OTP_LINK_PREFIX)) {
+    if (/^\s*kursal:/i.test(raw)) {
       invite = raw;
       return;
     }
@@ -167,8 +178,26 @@
     invite = clean;
   }
 
+  // The core only announces a new contact to the other side, so this side does it here.
+  function openAdded(contact: ContactResponse) {
+    const requestOpen = nearbyState.hasOtherRequest(contact.peerId);
+    if (page.url.pathname === '/add-contact' && !requestOpen) {
+      void goto(`/chat/${contact.userId}`);
+      return;
+    }
+    invite = '';
+    notifyContactAdded(contact);
+  }
+
   async function connectWithCode(scanned: boolean) {
     if (!invite.trim() || busy) return;
+
+    const card = ltcLinkPayload(invite);
+    if (card !== null) {
+      await importCard(async () => decodeLtcPayload(card));
+      return;
+    }
+
     connectStatus = 'loading';
 
     if (!scanned && !(await wordsAreUsable())) {
@@ -179,9 +208,8 @@
     try {
       const contact = await fetchOtp(normalizeOtp(invite));
       contactsState.upsert(contact);
-      notifications.push(t('addContact.connect.unverifiedToast'), 'success');
       connectStatus = 'idle';
-      goto('/chat/' + contact.userId);
+      openAdded(contact);
     } catch (e) {
       connectStatus = 'idle';
       connectError = fetchErrorText(e);
@@ -225,7 +253,7 @@
       });
       closeScanner();
       if (result?.content) {
-        invite = normalizeOtp(result.content);
+        invite = normalizeInvite(result.content);
         await connectWithCode(true);
       }
     } catch (e) {
@@ -260,29 +288,18 @@
     try {
       const contact = await importLtc(await load());
       contactsState.upsert(contact);
-      notifications.push(t('addContact.ltc.importSuccess'), 'success');
       connectStatus = 'idle';
-      goto('/chat/' + contact.userId);
+      openAdded(contact);
     } catch (e) {
       connectStatus = 'idle';
-      connectError = importErrorText(e);
+      connectError = ltcImportErrorText(e);
       log.error('Import failed:', e);
     }
   }
 
-  function importErrorText(e: unknown): string {
-    const raw = parseError(e).message.toLowerCase();
-    if (raw.includes('expired')) return t('addContact.ltc.expiredError');
-    if (raw.includes('already used')) return t('addContact.ltc.alreadyUsedError');
-    if (raw.includes('already a contact')) return t('addContact.ltc.alreadyContactError');
-    if (raw.includes('in progress')) return t('addContact.ltc.inProgressError');
-    if (raw.includes('belongs to another contact')) return t('addContact.ltc.peerConflictError');
-    if (raw.includes('yourself')) return t('addContact.ltc.selfError');
-    return t('addContact.ltc.invalidFileError');
-  }
-
   async function importFromPath(path: string) {
-    if (!path.endsWith('.kursal')) {
+    // Android hands over a content URI, which rarely carries the file name.
+    if (!path.startsWith('content://') && !path.endsWith('.kursal')) {
       connectError = t('addContact.ltc.invalidFileType');
       return;
     }
@@ -304,7 +321,12 @@
         directory: false,
         pickerMode: 'document',
         fileAccessMode: 'copy',
-        filters: [{ name: 'Kursal data file', extensions: ['kursal', 'application/octet-stream'] }],
+        filters: [
+          {
+            name: t('addContact.ltc.fileFilter'),
+            extensions: ['kursal', 'application/octet-stream'],
+          },
+        ],
       });
       if (selected) {
         const first = Array.isArray(selected) ? selected[0] : selected;
@@ -321,7 +343,7 @@
     try {
       const text = await readText();
       if (text?.trim()) {
-        invite = normalizeOtp(text);
+        invite = normalizeInvite(text);
         resetInviteFeedback();
       }
     } catch (e) {
@@ -330,7 +352,7 @@
   }
 
   function handleInputKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Enter' || e.shiftKey) return;
+    if (e.key !== 'Enter' || e.shiftKey || isImeKey(e)) return;
     e.preventDefault();
     void connectWithCode(false);
   }
@@ -384,12 +406,6 @@
   });
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (e.key === 'Escape') void cancelScan();
-  }}
-/>
-
 <div
   class="connect"
   role="region"
@@ -398,7 +414,7 @@
   ondragleave={handleDragLeave}
   ondrop={handleDrop}
 >
-  <div class="drop-overlay" class:visible={dragging} aria-hidden="true">
+  <div class={['drop-overlay', { visible: dragging }]} aria-hidden="true">
     {t('addContact.connect.dropOverlay')}
   </div>
 
@@ -424,7 +440,8 @@
       onkeydown={handleInputKeydown}
       autocapitalize="off"
       autocomplete="off"
-      spellcheck="false"></textarea>
+      spellcheck="false"
+    ></textarea>
 
     <div class="field-actions">
       <div class="chips">
@@ -472,7 +489,7 @@
 </div>
 
 {#if scanning}
-  <div class="scan-overlay">
+  <div class="scan-overlay" {@attach layer(() => ({ onClose: () => void cancelScan() }))}>
     <p class="scan-hint">{t('addContact.otp.scanHint')}</p>
     <div class="scan-frame"></div>
     <button class="scan-cancel" type="button" onclick={cancelScan}>
@@ -501,7 +518,7 @@
     padding: 10px 16px;
     border-radius: 999px;
     background: rgba(0, 0, 0, 0.6);
-    color: #fff;
+    color: var(--on-media);
     font-size: 14px;
     text-align: center;
   }
@@ -519,7 +536,7 @@
     border: none;
     border-radius: 999px;
     background: rgba(0, 0, 0, 0.7);
-    color: #fff;
+    color: var(--on-media);
     font-size: var(--text-md);
     font-weight: 600;
     cursor: pointer;

@@ -37,22 +37,21 @@
 
 {#if updateDownloadState.active}
   <div
-    class="update-ring"
-    class:expanded={intro || done || !!message}
+    class={['update-ring', { expanded: intro || done || message }]}
     role="status"
     aria-label={message ?? (label || undefined)}
     transition:fly={{ y: -8, duration: 160 }}
   >
-    <svg class="ring" class:spin={ratio === null && !done} viewBox="0 0 20 20" aria-hidden="true">
+    <svg class={['ring', { spin: ratio === null && !done }]} viewBox="0 0 20 20" aria-hidden="true">
       <circle class="track" cx="10" cy="10" r={RADIUS} />
       <circle
         class="arc"
         cx="10"
         cy="10"
         r={RADIUS}
-        stroke-dasharray={ratio === null && !done
-          ? `${CIRCUMFERENCE * 0.25} ${CIRCUMFERENCE}`
-          : CIRCUMFERENCE}
+        stroke-dasharray={
+          ratio === null && !done ? `${CIRCUMFERENCE * 0.25} ${CIRCUMFERENCE}` : CIRCUMFERENCE
+        }
         stroke-dashoffset={ratio === null || done ? 0 : CIRCUMFERENCE * (1 - ratio)}
       />
     </svg>

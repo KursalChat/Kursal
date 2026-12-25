@@ -1,6 +1,7 @@
 import { clamp, readInsetBounds, type ViewportBounds } from '#lib/utils/geometry.js';
 import { select } from '#lib/utils/haptics.js';
 import { readJson, writeJson } from '#lib/utils/storage.js';
+import { velocityTracker } from '#lib/utils/gestures.js';
 
 export interface SnapPoint {
   x: number;
@@ -23,12 +24,6 @@ interface Area {
   height: number;
 }
 
-interface Sample {
-  x: number;
-  y: number;
-  t: number;
-}
-
 interface Drag {
   id: number;
   startX: number;
@@ -36,11 +31,9 @@ interface Drag {
   originX: number;
   originY: number;
   area: Area | null;
-  samples: Sample[];
 }
 
 const DRAG_THRESHOLD = 6;
-const VELOCITY_WINDOW_MS = 100;
 const THROW_MS = 160;
 const CLICK_GUARD_MS = 400;
 
@@ -56,12 +49,17 @@ function stored(key: string, fallback: SnapPoint): SnapPoint {
   return { x: clamp(p.x as number, 0, 1), y: clamp(p.y as number, 0, 1) };
 }
 
-export function snapDrag(node: HTMLElement, opts: SnapDragOptions) {
+export function snapDrag(opts: SnapDragOptions) {
+  return (node: HTMLElement) => makeDraggable(node, opts);
+}
+
+function makeDraggable(node: HTMLElement, opts: SnapDragOptions) {
   let anchor = stored(opts.storageKey, opts.fallback);
   let x = 0;
   let y = 0;
   let drag: Drag | null = null;
   let draggedAt = -Infinity;
+  const velocity = velocityTracker();
 
   function area(): Area {
     let b: ViewportBounds;
@@ -117,8 +115,8 @@ export function snapDrag(node: HTMLElement, opts: SnapDragOptions) {
       originX: x,
       originY: y,
       area: null,
-      samples: [],
     };
+    velocity.reset();
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
@@ -142,13 +140,12 @@ export function snapDrag(node: HTMLElement, opts: SnapDragOptions) {
       clamp(drag.originX + dx, a.left, a.left + a.width),
       clamp(drag.originY + dy, a.top, a.top + a.height)
     );
-    drag.samples.push({ x, y, t: performance.now() });
-    if (drag.samples.length > 8) drag.samples.shift();
+    velocity.add(x, y);
   }
 
   function onPointerUp(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.id) return;
-    const { area: a, samples } = drag;
+    const a = drag.area;
     drag = null;
     stopListening();
     if (!a) return;
@@ -158,12 +155,7 @@ export function snapDrag(node: HTMLElement, opts: SnapDragOptions) {
     node.style.transition = '';
     node.removeAttribute('data-dragging');
 
-    const recent = samples.filter((s) => now - s.t <= VELOCITY_WINDOW_MS);
-    const first = recent[0];
-    const last = recent[recent.length - 1];
-    const dt = first && last ? last.t - first.t : 0;
-    const vx = dt > 0 ? (last.x - first.x) / dt : 0;
-    const vy = dt > 0 ? (last.y - first.y) / dt : 0;
+    const { vx, vy } = velocity.read();
 
     anchor = {
       x: a.width > 0 ? nearest((x + vx * THROW_MS - a.left) / a.width, opts.stopsX) : anchor.x,
@@ -200,15 +192,13 @@ export function snapDrag(node: HTMLElement, opts: SnapDragOptions) {
   node.addEventListener('touchstart', onTouchStart, { passive: true });
   node.addEventListener('dragstart', onDragStart);
 
-  return {
-    destroy() {
-      stopListening();
-      observer.disconnect();
-      window.removeEventListener('resize', jump);
-      node.removeEventListener('pointerdown', onPointerDown);
-      node.removeEventListener('click', onClickCapture, true);
-      node.removeEventListener('touchstart', onTouchStart);
-      node.removeEventListener('dragstart', onDragStart);
-    },
+  return () => {
+    stopListening();
+    observer.disconnect();
+    window.removeEventListener('resize', jump);
+    node.removeEventListener('pointerdown', onPointerDown);
+    node.removeEventListener('click', onClickCapture, true);
+    node.removeEventListener('touchstart', onTouchStart);
+    node.removeEventListener('dragstart', onDragStart);
   };
 }

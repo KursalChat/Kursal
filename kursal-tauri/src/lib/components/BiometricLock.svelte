@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { log } from '#lib/utils/log.js';
+  import { portal } from '#lib/utils/portal.js';
   import { Lock, Fingerprint } from '@lucide/svelte';
   import { authenticate } from '@tauri-apps/plugin-biometric';
   import { t } from '#lib/i18n/index.js';
@@ -36,7 +37,8 @@
   });
 </script>
 
-<div class="lock-overlay">
+<!-- Open sheets live on the body, so the lock has to as well to cover them. -->
+<div class="lock-overlay" {@attach portal}>
   <div class="lock-card">
     <div class="icon-wrap">
       <Lock size={48} />
@@ -59,7 +61,7 @@
   .lock-overlay {
     position: fixed;
     inset: 0;
-    z-index: 9999;
+    z-index: 10001;
     background: var(--bg-primary, #0b0d12);
     display: flex;
     align-items: center;
@@ -111,7 +113,7 @@
     padding: 12px 22px;
     border-radius: var(--radius-md);
     background: var(--accent-solid);
-    color: #fff;
+    color: var(--on-accent);
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;

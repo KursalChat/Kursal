@@ -30,7 +30,7 @@
 
 <div class="addr" title={allAddresses.join('\n')}>
   {#each badges as badge (badge.label)}
-    <span class="badge" class:relay={badge.relay}>{badge.label}</span>
+    <span class={['badge', { relay: badge.relay }]}>{badge.label}</span>
   {/each}
   <span class="primary">{primary}</span>
   {#if showPeerSecondary}

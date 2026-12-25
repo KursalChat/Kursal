@@ -1,19 +1,21 @@
 <script lang="ts">
   import { ChevronUp, ChevronDown, X } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
+  import { isImeKey } from '#lib/utils/ime.js';
   import { tick } from 'svelte';
 
   interface Props {
     query: string;
     count: number;
     current: number;
+    searching: boolean;
     onInput: (q: string) => void;
     onNext: () => void;
     onPrev: () => void;
     onClose: () => void;
   }
 
-  let { query, count, current, onInput, onNext, onPrev, onClose }: Props = $props();
+  let { query, count, current, searching, onInput, onNext, onPrev, onClose }: Props = $props();
 
   let inputEl = $state<HTMLInputElement | null>(null);
 
@@ -22,6 +24,7 @@
   });
 
   function handleKeydown(e: KeyboardEvent) {
+    if (isImeKey(e)) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
@@ -50,7 +53,7 @@
     autocomplete="off"
     spellcheck={false}
   />
-  {#if query}
+  {#if query && (count > 0 || !searching)}
     <span class="search-count" aria-live="polite">
       {count === 0
         ? t('chat.search.noResults')

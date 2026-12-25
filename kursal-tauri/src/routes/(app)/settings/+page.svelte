@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { page } from '$app/state';
   import { goto, beforeNavigate } from '$app/navigation';
   import { fade } from 'svelte/transition';
@@ -12,13 +13,17 @@
     HardDrive,
     Zap,
     Search,
-    ChevronLeft,
     ChevronRight,
   } from '@lucide/svelte';
   import * as haptics from '#lib/utils/haptics.js';
+  import { swipe } from '#lib/utils/gestures.js';
+  import { project } from '#lib/utils/motion.js';
+  import { navigateUp, pushLayer } from '#lib/state/overlays.svelte.js';
+  import { viewport } from '#lib/state/viewport.svelte.js';
   import { t, tEn } from '#lib/i18n/index.js';
   import { confirmDialog } from '#lib/state/confirm.svelte.js';
   import { settingsDirty } from '#lib/state/settingsDirty.svelte.js';
+  import PageHeader from '#lib/components/PageHeader.svelte';
   import AccountSection from '#lib/components/settings/AccountSection.svelte';
   import AppearanceSection from '#lib/components/settings/AppearanceSection.svelte';
   import PrivacySection from '#lib/components/settings/PrivacySection.svelte';
@@ -38,10 +43,12 @@
 
   let activeCategory = $state<Category>('account');
   let bodyEl = $state<HTMLElement | null>(null);
-  let compact = $state(false);
   let detail = $state(false);
+  let discards = $state(0);
 
-  const COMPACT_QUERY = '(max-width: 900px)';
+  // Wider than the app's compact breakpoint: two panes need more room than one.
+  const twoPane = new MediaQuery('max-width: 900px', false);
+  const compact = $derived(twoPane.current);
 
   const CATEGORIES: Category[] = [
     'account',
@@ -55,11 +62,6 @@
 
   onMount(() => {
     settingsDirty.value = false;
-    const mq = window.matchMedia(COMPACT_QUERY);
-    compact = mq.matches;
-    const onChange = (e: MediaQueryListEvent) => (compact = e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
   });
 
   $effect(() => {
@@ -91,7 +93,11 @@
   }
 
   async function leaveDetail() {
-    if (settingsDirty.value && !(await confirmDiscard())) return;
+    if (settingsDirty.value) {
+      if (!(await confirmDiscard())) return;
+      // The section stays mounted behind the list, so its edits go only with a rebuild.
+      discards += 1;
+    }
     settingsDirty.value = false;
     detail = false;
   }
@@ -100,56 +106,26 @@
   const SWIPE_COMPLETE = 72;
   let dragX = $state(0);
   let dragging = $state(false);
-  let dragFrom = 0;
-  let dragFromY = 0;
 
   // Edge-only so the gesture never fights a slider or segmented control
   // sitting inside a section.
-  function onSwipeStart(e: TouchEvent) {
-    if (pane !== 'detail') return;
-    const touch = e.touches[0];
-    if (touch.clientX > EDGE_ZONE) return;
-    dragFrom = touch.clientX;
-    dragFromY = touch.clientY;
+  function onSwipeMove({ dx }: { dx: number }) {
     dragging = true;
+    dragX = Math.max(0, dx);
   }
 
-  function onSwipeMove(e: TouchEvent) {
-    if (!dragging) return;
-    const touch = e.touches[0];
-    if (Math.abs(touch.clientY - dragFromY) > 40) {
-      dragging = false;
-      dragX = 0;
-      return;
-    }
-    dragX = Math.max(0, touch.clientX - dragFrom);
-  }
-
-  function onSwipeEnd() {
-    if (!dragging) return;
+  function onSwipeEnd({ dx, vx }: { dx: number; vx: number }) {
     dragging = false;
-    const complete = dragX > SWIPE_COMPLETE;
     dragX = 0;
-    if (!complete) return;
+    if (dx + project(vx) * 0.3 < SWIPE_COMPLETE && vx < 0.5) return;
     void haptics.impact('light');
     void leaveDetail();
   }
 
-  // Bound imperatively so the move listener stays passive: this is a scroll
-  // container, and a blocking touchmove would cost it a frame on every drag.
   $effect(() => {
-    const el = bodyEl;
-    if (!el) return;
-    el.addEventListener('touchstart', onSwipeStart, { passive: true });
-    el.addEventListener('touchmove', onSwipeMove, { passive: true });
-    el.addEventListener('touchend', onSwipeEnd);
-    el.addEventListener('touchcancel', onSwipeEnd);
-    return () => {
-      el.removeEventListener('touchstart', onSwipeStart);
-      el.removeEventListener('touchmove', onSwipeMove);
-      el.removeEventListener('touchend', onSwipeEnd);
-      el.removeEventListener('touchcancel', onSwipeEnd);
-    };
+    if (pane !== 'detail') return;
+    const layer = pushLayer({ onClose: () => void leaveDetail(), escape: false });
+    return layer.pop;
   });
 
   // Guard route changes away from settings (clicking a contact, etc.) so
@@ -198,6 +174,7 @@
     category: Category;
     titleKey: string;
     keywords?: string[];
+    touchOnly?: boolean;
   }
   const SETTINGS_INDEX: SettingEntry[] = [
     {
@@ -241,6 +218,12 @@
       keywords: ['bubble', 'flat', 'compact'],
     },
     {
+      category: 'appearance',
+      titleKey: 'settings.appearance.doubleTapRow',
+      keywords: ['reaction', 'react', 'heart', 'gesture', 'tap'],
+      touchOnly: true,
+    },
+    {
       category: 'advanced',
       titleKey: 'settings.advanced.autoStartRow',
       keywords: ['startup', 'launch', 'boot', 'autostart'],
@@ -251,11 +234,26 @@
       titleKey: 'settings.privacy.typingIndicatorsRow',
       keywords: ['typing'],
     },
+    {
+      category: 'privacy',
+      titleKey: 'settings.privacy.readReceiptsRow',
+      keywords: ['seen'],
+    },
 
     {
       category: 'calls',
       titleKey: 'settings.calls.qualityRow',
       keywords: ['call', 'quality', 'sample rate', 'khz', 'audio'],
+    },
+    {
+      category: 'calls',
+      titleKey: 'settings.calls.microphoneRow',
+      keywords: ['mic', 'input', 'audio'],
+    },
+    {
+      category: 'calls',
+      titleKey: 'settings.calls.testCameraRow',
+      keywords: ['webcam', 'video', 'preview'],
     },
     {
       category: 'privacy',
@@ -363,6 +361,7 @@
     const q = settingsQuery.trim().toLowerCase();
     if (q.length < SEARCH_MIN) return [];
     return SETTINGS_INDEX.map((e) => ({ ...e, label: t(e.titleKey) })).filter((e) => {
+      if (e.touchOnly && !viewport.touch) return false;
       const haystack = [t(e.titleKey), tEn(e.titleKey), ...(e.keywords ?? [])]
         .join(' ')
         .toLowerCase();
@@ -405,16 +404,13 @@
 </script>
 
 <div class="settings">
-  <header class="settings-header" data-tauri-drag-region>
+  <PageHeader onBack={pane === 'detail' ? leaveDetail : viewport.compact ? navigateUp : undefined}>
     {#if pane === 'detail'}
-      <button class="back-btn" onclick={leaveDetail} aria-label={t('common.back')}>
-        <ChevronLeft size={20} />
-      </button>
-      <h2>{categoryById[activeCategory].label}</h2>
+      {categoryById[activeCategory].label}
     {:else}
-      <h2><span class="prompt">~/</span>{t('settings.heading')}</h2>
+      <span class="prompt">~/</span>{t('settings.heading')}
     {/if}
-  </header>
+  </PageHeader>
 
   <div class="settings-layout" data-pane={pane}>
     <nav class="sidenav" aria-label={t('settings.categoriesAriaLabel')}>
@@ -447,10 +443,16 @@
     </nav>
 
     <section
-      class="settings-body"
-      class:dragging
+      class={['settings-body', { dragging }]}
       style={dragX ? `transform: translateX(${dragX}px)` : ''}
       bind:this={bodyEl}
+      {@attach swipe(() => ({
+        edge: EDGE_ZONE,
+        direction: 1,
+        enabled: pane === 'detail',
+        onMove: onSwipeMove,
+        onEnd: onSwipeEnd,
+      }))}
     >
       <div class="settings-content">
         {#if searching}
@@ -461,7 +463,7 @@
               </p>
             {:else}
               {#each settingResults as r (r.titleKey)}
-                {@const cm = categoryById[r.category]}
+                {const cm = $derived(categoryById[r.category])}
                 <button class="result-item" onclick={() => goToSetting(r)}>
                   <span class="result-icon"><cm.icon size={15} /></span>
                   <span class="result-text">
@@ -472,26 +474,30 @@
               {/each}
             {/if}
           </div>
-        {:else}
-          {#key activeCategory}
-            <div class="section-fade" in:fade={{ duration: 140 }}>
-              {#if activeCategory === 'account'}
-                <AccountSection />
-              {:else if activeCategory === 'appearance'}
-                <AppearanceSection />
-              {:else if activeCategory === 'privacy'}
-                <PrivacySection />
-              {:else if activeCategory === 'calls'}
-                <CallsSection />
-              {:else if activeCategory === 'network'}
-                <NetworkSection />
-              {:else if activeCategory === 'storage'}
-                <StorageSection />
-              {:else if activeCategory === 'advanced'}
-                <AdvancedSection />
-              {/if}
-            </div>
-          {/key}
+        {/if}
+        <!-- Unsaved edits live inside the section, so it stays mounted while searching. -->
+        {#if !searching || settingsDirty.value}
+          <div hidden={searching}>
+            {#key `${activeCategory}:${discards}`}
+              <div class="section-fade" in:fade={{ duration: 140 }}>
+                {#if activeCategory === 'account'}
+                  <AccountSection />
+                {:else if activeCategory === 'appearance'}
+                  <AppearanceSection />
+                {:else if activeCategory === 'privacy'}
+                  <PrivacySection />
+                {:else if activeCategory === 'calls'}
+                  <CallsSection />
+                {:else if activeCategory === 'network'}
+                  <NetworkSection />
+                {:else if activeCategory === 'storage'}
+                  <StorageSection />
+                {:else if activeCategory === 'advanced'}
+                  <AdvancedSection />
+                {/if}
+              </div>
+            {/key}
+          </div>
         {/if}
       </div>
     </section>
@@ -504,52 +510,6 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-  }
-
-  .settings-header {
-    height: var(--header-height);
-    padding: 0 max(20px, var(--safe-right)) 0 max(20px, var(--safe-left));
-    display: flex;
-    align-items: center;
-    background: var(--panel);
-    backdrop-filter: blur(20px) saturate(140%);
-    -webkit-backdrop-filter: blur(20px) saturate(140%);
-    box-shadow: inset 0 -1px 0 var(--panel-border);
-    flex-shrink: 0;
-  }
-
-  @media (min-width: 769px) {
-    .settings-header {
-      height: calc(var(--header-height) + var(--safe-top));
-      padding-top: var(--safe-top);
-    }
-  }
-
-  .settings-header h2 {
-    margin: 0;
-    font-size: var(--text-lg);
-    font-weight: 700;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .back-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 34px;
-    height: 34px;
-    margin-left: -8px;
-    margin-right: 2px;
-    border-radius: var(--radius-md);
-    color: var(--text-secondary);
-  }
-  .back-btn:active {
-    background: var(--bg-hover);
-    color: var(--text-primary);
   }
 
   .prompt {

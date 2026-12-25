@@ -7,13 +7,12 @@
     name: string;
     avatar: string | null | undefined;
     verified: boolean;
-    sending: boolean;
     canMessage: boolean;
     onSayHi: () => void;
     onVerify: () => void;
   }
 
-  let { name, avatar, verified, sending, canMessage, onSayHi, onVerify }: Props = $props();
+  let { name, avatar, verified, canMessage, onSayHi, onVerify }: Props = $props();
 </script>
 
 <div class="empty-chat">
@@ -27,7 +26,7 @@
     {t('chat.conversation.emptyEncrypted')}
   </p>
   {#if canMessage}
-    <button class="empty-hi" disabled={sending} onclick={onSayHi}>
+    <button class="empty-hi" onclick={onSayHi}>
       <span class="empty-hi-wave">👋</span>
       {t('chat.conversation.sayHi', { name })}
     </button>
@@ -139,20 +138,17 @@
       transform var(--transition);
   }
   @media (hover: hover) {
-    .empty-hi:hover:not(:disabled) {
+    .empty-hi:hover {
       background: color-mix(in srgb, var(--accent) 24%, transparent);
       transform: translateY(-1px);
     }
-  }
-  .empty-hi:disabled {
-    opacity: 0.6;
   }
   .empty-hi-wave {
     font-size: 16px;
     display: inline-block;
   }
   @media (hover: hover) {
-    .empty-hi:hover:not(:disabled) .empty-hi-wave {
+    .empty-hi:hover .empty-hi-wave {
       animation: wave 0.7s ease-in-out;
     }
   }

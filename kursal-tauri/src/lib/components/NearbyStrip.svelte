@@ -1,3 +1,7 @@
+<script lang="ts" module>
+  let openStrips = 0;
+</script>
+
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { fade, slide } from 'svelte/transition';
@@ -13,22 +17,44 @@
     declineNearby,
   } from '#lib/api/nearby.js';
   import { ensurePermission } from '#lib/api/permissions.js';
-  import { nearbyState } from '#lib/state/nearby.svelte.js';
-  import { notifications } from '#lib/state/notifications.svelte.js';
+  import { nearbyPeerKey, nearbyState } from '#lib/state/nearby.svelte.js';
   import { notifyError } from '#lib/utils/errors.js';
   import { settingsState } from '#lib/state/settings.svelte.js';
+  import { OS, isMobile } from '#lib/api/window.js';
   import { t } from '#lib/i18n/index.js';
   import type { NearbyOrigin } from '#lib/types.js';
   import { Bluetooth, Radar, Wifi } from '@lucide/svelte';
 
-  let connecting = $state<Set<string>>(new Set());
+  const HINT_DELAY_MS = 15_000;
+
   let declining = $state<Set<string>>(new Set());
   let bluetoothDenied = $state(false);
+  let foundNobody = $state(false);
   let pollInterval: ReturnType<typeof setInterval> | null = null;
+  // Starting takes a permission prompt and a slow core call, and the page can
+  // close during either. Discovery must not stay on after it.
+  let destroyed = false;
 
   const mdnsDisabled = $derived(settingsState.loaded && !settingsState.nearbyShare);
   const requests = $derived(Object.entries(nearbyState.pendingRequests));
   const total = $derived(nearbyState.peers.length + requests.length);
+  const searching = $derived(nearbyState.active && total === 0);
+
+  $effect(() => {
+    if (!searching) return;
+    const timer = setTimeout(() => (foundNobody = true), HINT_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      foundNobody = false;
+    };
+  });
+
+  function nobodyFoundHint(): string {
+    if (isMobile) return t('addContact.nearby.nobodyFoundMobile');
+    if (OS === 'macos') return t('addContact.nearby.nobodyFoundMac');
+    if (OS === 'windows') return t('addContact.nearby.nobodyFoundWindows');
+    return t('addContact.nearby.nobodyFoundOther');
+  }
 
   function setBusy(set: Set<string>, peerId: string, isBusy: boolean) {
     const next = new Set(set);
@@ -37,63 +63,79 @@
     return next;
   }
 
+  openStrips++;
+
   onMount(async () => {
     try {
       await settingsState.load();
     } catch (e) {
       log.error('Settings load failed:', e);
     }
+    if (destroyed) return;
     bluetoothDenied = !(await ensurePermission('bluetooth'));
+    if (destroyed) return;
     try {
       const sessionName = await startNearby();
+      if (destroyed) {
+        await stop();
+        return;
+      }
       nearbyState.active = true;
       nearbyState.mySessionName = sessionName;
-      nearbyState.setPeers(await getNearbyPeers());
-
-      pollInterval = setInterval(async () => {
-        try {
-          nearbyState.setPeers(await getNearbyPeers());
-        } catch (e) {
-          log.error('Failed to get nearby peers:', e);
-        }
-      }, 3000);
+      await refreshPeers();
+      if (!destroyed) pollInterval = setInterval(refreshPeers, 3000);
     } catch (e) {
-      notifyError(e, 'addContact.nearby.discoveryFailed');
+      if (!destroyed) notifyError(e, 'addContact.nearby.discoveryFailed');
     }
   });
 
-  onDestroy(async () => {
+  onDestroy(() => {
+    destroyed = true;
+    openStrips--;
     if (pollInterval) clearInterval(pollInterval);
+    void stop();
+    nearbyState.reset();
+  });
+
+  async function refreshPeers() {
+    try {
+      const peers = await getNearbyPeers();
+      if (!destroyed) nearbyState.setPeers(peers);
+    } catch (e) {
+      log.error('Failed to get nearby peers:', e);
+    }
+  }
+
+  // A closed page can still get here after the next one started discovery.
+  async function stop() {
+    if (openStrips > 0) return;
     try {
       await stopNearby();
     } catch (e) {
       log.error('Stop nearby failed:', e);
     }
-    nearbyState.reset();
-  });
+  }
 
   async function handleConnect(peerId: string, origin: NearbyOrigin) {
-    connecting = setBusy(connecting, peerId, true);
+    nearbyState.setConnecting(peerId, true);
     try {
       await connectNearby(peerId, origin);
-      notifications.push(t('addContact.nearby.connectionSent'), 'info');
     } catch (e) {
       notifyError(e, 'addContact.nearby.connectionFailed');
     } finally {
-      connecting = setBusy(connecting, peerId, false);
+      nearbyState.setConnecting(peerId, false);
     }
   }
 
   async function handleAccept(peerId: string) {
-    connecting = setBusy(connecting, peerId, true);
+    nearbyState.setConnecting(peerId, true);
     try {
       await acceptNearby(peerId);
       nearbyState.removePendingRequest(peerId);
-      notifications.push(t('addContact.nearby.connectionAccepted'), 'success');
     } catch (e) {
       notifyError(e, 'addContact.nearby.acceptFailed');
     } finally {
-      connecting = setBusy(connecting, peerId, false);
+      nearbyState.setConnecting(peerId, false);
     }
   }
 
@@ -102,7 +144,6 @@
     try {
       await declineNearby(peerId);
       nearbyState.removePendingRequest(peerId);
-      notifications.push(t('addContact.nearby.connectionDeclined'), 'info');
     } catch (e) {
       notifyError(e, 'addContact.nearby.declineFailed');
     } finally {
@@ -111,7 +152,7 @@
   }
 </script>
 
-<section class="strip" class:populated={total > 0}>
+<section class={['strip', { populated: total > 0 }]}>
   <div class="head">
     <Radar size={15} />
     <span class="label">{t('addContact.connect.rowNearby')}</span>
@@ -120,7 +161,7 @@
         ? t('addContact.nearby.yourName', { name: nearbyState.mySessionName })
         : t('addContact.nearby.startingDiscovery')}
     </span>
-    <span class="status" class:live={nearbyState.active}>
+    <span class={['status', { live: nearbyState.active }]}>
       {#if nearbyState.active && total === 0}<span class="dot"></span>{/if}
       {total > 0 ? t('addContact.nearby.found', { count: total }) : t('addContact.nearby.scanning')}
     </span>
@@ -134,6 +175,10 @@
     <p class="warn">{t('addContact.nearby.bluetoothDeniedDescription')}</p>
   {/if}
 
+  {#if foundNobody && !mdnsDisabled}
+    <p class="hint" transition:slide={{ duration: 200, easing: cubicOut }}>{nobodyFoundHint()}</p>
+  {/if}
+
   {#if total > 0}
     <div class="peers" transition:slide={{ duration: 200, easing: cubicOut }}>
       {#each requests as [peerId, sessionName] (peerId)}
@@ -143,7 +188,7 @@
           <button
             class="chip-action decline"
             type="button"
-            disabled={connecting.has(peerId) || declining.has(peerId)}
+            disabled={nearbyState.connecting.has(peerId) || declining.has(peerId)}
             onclick={() => handleDecline(peerId)}
           >
             {t('addContact.nearby.declineButton')}
@@ -151,7 +196,7 @@
           <button
             class="chip-action accept"
             type="button"
-            disabled={connecting.has(peerId) || declining.has(peerId)}
+            disabled={nearbyState.connecting.has(peerId) || declining.has(peerId)}
             onclick={() => handleAccept(peerId)}
           >
             {t('addContact.nearby.acceptButton')}
@@ -159,11 +204,11 @@
         </div>
       {/each}
 
-      {#each nearbyState.peers as peer (`${peer.peerId}:${peer.origin}`)}
+      {#each nearbyState.peers as peer (nearbyPeerKey(peer))}
         <button
           class="chip peer"
           type="button"
-          disabled={connecting.has(peer.peerId)}
+          disabled={nearbyState.connecting.has(peer.peerId)}
           onclick={() => handleConnect(peer.peerId, peer.origin)}
           transition:fade={{ duration: 120 }}
           animate:flip={{ duration: 200 }}
@@ -265,6 +310,13 @@
     color: var(--warning);
   }
 
+  .hint {
+    margin: 8px 0 0;
+    font-size: var(--text-2xs);
+    line-height: 1.45;
+    color: var(--text-muted);
+  }
+
   .peers {
     display: flex;
     flex-wrap: wrap;
@@ -329,7 +381,7 @@
 
   .chip-action.accept {
     background: var(--accent-solid);
-    color: #fff;
+    color: var(--on-accent);
   }
 
   .chip-action.decline {

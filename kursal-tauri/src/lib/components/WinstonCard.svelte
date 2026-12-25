@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte';
   import { fly, fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
+  import { viewport } from '#lib/state/viewport.svelte.js';
 
   let {
     img,
@@ -10,8 +11,7 @@
     children,
   }: { img: string; alt: string; size?: number; children: Snippet } = $props();
 
-  const reducedMotion =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion = viewport.reducedMotion;
 </script>
 
 <div class="card" style="--winston-size: {size}px" out:fade|global={{ duration: 200 }}>

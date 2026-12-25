@@ -1,6 +1,11 @@
+<script module lang="ts">
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+</script>
+
 <script lang="ts">
   import { convertFileSrc } from '@tauri-apps/api/core';
   import type { ConnectionChangedPayload } from '#lib/types.js';
+  import { t } from '#lib/i18n/index.js';
 
   let {
     name,
@@ -20,7 +25,7 @@
   const initials = $derived(
     name
       .split(' ')
-      .map((w) => w[0]?.toUpperCase() ?? '')
+      .map((w) => graphemes.segment(w).containing(0)?.segment.toUpperCase() ?? '')
       .slice(0, 2)
       .join('')
   );
@@ -65,7 +70,9 @@
     {#if showImg}
       <img
         src={imgSrc}
-        alt="{name}'s avatar"
+        alt={t('avatar.alt', { name })}
+        loading="lazy"
+        decoding="async"
         draggable="false"
         onerror={() => (failedSrc = imgSrc)}
       />
@@ -75,8 +82,7 @@
   </div>
   {#if showStatus}
     <span
-      class="avatar-status"
-      class:pulsing={status === 'connecting'}
+      class={['avatar-status', { pulsing: status === 'connecting' }]}
       style="width:{dotSize}px;height:{dotSize}px;background:{statusColor};"
     ></span>
   {/if}

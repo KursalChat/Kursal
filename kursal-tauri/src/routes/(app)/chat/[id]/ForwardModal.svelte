@@ -2,37 +2,56 @@
   import { Forward } from '@lucide/svelte';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';
-  import { sendText } from '#lib/api/messages.js';
-  import { notifications } from '#lib/state/notifications.svelte.js';
+  import { sendFileOffer, sendText } from '#lib/api/messages.js';
   import { log } from '#lib/utils/log.js';
+  import { notifyError } from '#lib/utils/errors.js';
   import PickerDialog from '#lib/components/PickerDialog.svelte';
   import ContactPickerRow from '#lib/components/ContactPickerRow.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
   import { t } from '#lib/i18n/index.js';
+  import type { ForwardFile } from './chatContext.svelte';
 
-  let { content, onClose }: { content: string; onClose: () => void } = $props();
+  let {
+    content = null,
+    file = null,
+    onClose,
+  }: { content?: string | null; file?: ForwardFile | null; onClose: () => void } = $props();
 
   let query = $state('');
   let sendingTo = $state<string | null>(null);
 
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const list = contactsState.contacts;
+    const list = contactsState.messageable;
     return q ? list.filter((c) => c.displayName.toLowerCase().includes(q)) : list;
   });
 
-  async function forward(userId: string, name: string) {
-    if (sendingTo) return;
-    sendingTo = userId;
-    const pendingId = messagesState.appendPendingText(userId, content);
+  async function forwardText(userId: string, text: string) {
+    const pendingId = messagesState.appendPendingText(userId, text);
     try {
-      const realId = await sendText(userId, content);
+      const realId = await sendText(userId, text);
       messagesState.replaceId(pendingId, userId, realId);
     } catch (e) {
-      messagesState.updateStatusIfSending(pendingId, userId, 'queued');
-      log.error('Forward send failed, queued for offline:', e);
+      if (messagesState.dropPendingText(pendingId, userId)) {
+        notifyError(e, 'chat.conversation.errorSendMessage');
+      }
     }
-    notifications.push(t('chat.forward.success', { name }), 'success');
+  }
+
+  async function forwardFile(userId: string, f: ForwardFile) {
+    try {
+      const offer = await sendFileOffer(userId, f.path);
+      messagesState.appendSentFile(userId, offer, f.filename, f.path);
+    } catch (e) {
+      notifyError(e, 'chat.conversation.errorSendFile');
+    }
+  }
+
+  async function forward(userId: string) {
+    if (sendingTo) return;
+    sendingTo = userId;
+    if (file) await forwardFile(userId, file);
+    else if (content) await forwardText(userId, content);
     onClose();
   }
 </script>
@@ -40,7 +59,7 @@
 <PickerDialog
   title={t('chat.forward.title')}
   icon={Forward}
-  preview={content}
+  preview={file?.filename ?? content ?? ''}
   bind:query
   searchPlaceholder={t('chat.forward.searchPlaceholder')}
   {onClose}
@@ -49,11 +68,7 @@
     <div class="empty">{t('chat.forward.noContacts')}</div>
   {:else}
     {#each filtered as c (c.userId)}
-      <ContactPickerRow
-        contact={c}
-        disabled={!!sendingTo}
-        onclick={() => forward(c.userId, c.displayName)}
-      >
+      <ContactPickerRow contact={c} disabled={!!sendingTo} onclick={() => forward(c.userId)}>
         {#snippet trailing()}
           {#if sendingTo === c.userId}
             <Spinner size={14} />

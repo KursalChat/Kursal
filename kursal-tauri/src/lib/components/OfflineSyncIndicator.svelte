@@ -33,8 +33,7 @@
 
 {#if offlineSyncState.active}
   <div
-    class="offline-sync active"
-    class:compact
+    class={['offline-sync active', { compact }]}
     title={compact ? t('offlineSync.checking') : t('offlineSync.checkingTitle')}
     in:fade={{ duration: 150 }}
   >

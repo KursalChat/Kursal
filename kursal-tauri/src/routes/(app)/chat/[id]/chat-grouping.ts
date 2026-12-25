@@ -8,7 +8,7 @@ export interface MessageGroup {
   tier: number;
 }
 
-const GROUP_MERGE_WINDOW_MS = 60_000;
+const GROUP_MERGE_WINDOW_MS = 5 * 60_000;
 
 // While the peer is offline, undelivered sends sink below the chronological messages
 // in two tiers: 1 = stored in the DHT, 2 = still waiting to upload. A brief "sending"

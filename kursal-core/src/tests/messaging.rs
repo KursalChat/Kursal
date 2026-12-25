@@ -726,3 +726,44 @@ fn unanswered_calls_stay_unread() {
     let summary = unread_after(&db, &contact, None, 100).unwrap();
     assert_eq!(summary.count, 2);
 }
+
+fn file_offer(contact: UserId, seq: u8) -> StoredMessage {
+    let mut msg = call_record(CallOutcome::Completed, contact, seq);
+    msg.payload = KursalMessage::FileOffer(crate::messaging::enums::FileOffer {
+        id: MessageId([seq; 16]),
+        filename: "a.png".to_string(),
+        size_bytes: 1024,
+        random: [7u8; 32],
+        hash: [3u8; 32],
+    });
+    msg
+}
+
+#[test]
+fn load_files_reads_the_file_index() {
+    let env = TestEnv::new();
+    let db = Database::open(&env.db_path("files"), [0u8; 32]).unwrap();
+    let contact = UserId([11; 32]);
+
+    call_record(CallOutcome::Completed, contact.clone(), 1)
+        .save(&db)
+        .unwrap();
+    file_offer(contact.clone(), 2).save(&db).unwrap();
+    assert!(file_offer(contact.clone(), 3).save_new(&db).unwrap());
+
+    let ids = |files: Vec<StoredMessage>| files.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(StoredMessage::load_files(&db, &contact, 10, None).unwrap()),
+        vec![MessageId([3; 16]), MessageId([2; 16])]
+    );
+    assert_eq!(
+        ids(StoredMessage::load_files(&db, &contact, 10, Some(&MessageId([3; 16]))).unwrap()),
+        vec![MessageId([2; 16])]
+    );
+
+    StoredMessage::delete(&db, &contact, &MessageId([3; 16])).unwrap();
+    assert_eq!(
+        ids(StoredMessage::load_files(&db, &contact, 10, None).unwrap()),
+        vec![MessageId([2; 16])]
+    );
+}

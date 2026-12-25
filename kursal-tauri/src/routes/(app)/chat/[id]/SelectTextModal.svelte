@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { X, Code, Type } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
+  import Sheet from '#lib/components/Sheet.svelte';
   import { renderMarkdown } from './chat-utils';
 
   interface Props {
@@ -29,31 +30,19 @@
     selectAll();
   }
 
-  onMount(() => {
-    selectAll();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+  onMount(selectAll);
 </script>
 
-<div
-  class="select-backdrop"
-  onclick={onClose}
-  onkeydown={(e) => {
-    if (e.key === 'Escape') onClose();
-  }}
-  role="button"
-  tabindex="-1"
-  aria-label={t('chat.selectText.dialogAriaLabel')}
-></div>
-<div
-  class="select-sheet"
-  role="dialog"
-  aria-modal="true"
-  aria-label={t('chat.selectText.dialogAriaLabel')}
+<!-- A centred dialog even on phones: dragging a sheet would fight the text selection. -->
+<Sheet
+  mode="dialog"
+  title={t('chat.selectText.dialogAriaLabel')}
+  {onClose}
+  width={520}
+  maxHeight="min(70vh, 560px, 100%)"
+  padding="14px"
+  gap="0"
+  z={320}
 >
   <div class="select-head">
     <span class="select-title">{t('chat.selectText.title')}</span>
@@ -62,9 +51,9 @@
         class="select-mode"
         onclick={toggleRaw}
         title={showRaw ? t('chat.selectText.viewFormatted') : t('chat.selectText.viewMarkdown')}
-        aria-label={showRaw
-          ? t('chat.selectText.viewFormatted')
-          : t('chat.selectText.viewMarkdown')}
+        aria-label={
+          showRaw ? t('chat.selectText.viewFormatted') : t('chat.selectText.viewMarkdown')
+        }
       >
         {#if showRaw}
           <Type size={15} /><span>{t('chat.selectText.viewFormatted')}</span>
@@ -79,8 +68,8 @@
   </div>
   <div class="select-hint">{t('chat.selectText.hint')}</div>
   <div
-    class="select-body"
-    class:raw={showRaw}
+    class={['select-body', { raw: showRaw }]}
+    dir="auto"
     bind:this={textEl}
     role="textbox"
     aria-readonly="true"
@@ -93,46 +82,9 @@
     {/if}
   </div>
   <button class="select-all-btn" onclick={selectAll}>{t('chat.selectText.selectAll')}</button>
-</div>
+</Sheet>
 
 <style>
-  .select-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    z-index: 320;
-    animation: fadeIn 0.15s ease;
-  }
-
-  .select-sheet {
-    position: fixed;
-    top: var(--safe-center-y);
-    left: var(--safe-center-x);
-    transform: translate(-50%, -50%);
-    width: min(520px, calc(var(--safe-w) - 32px));
-    max-height: min(70vh, 560px, calc(var(--safe-h) - 32px));
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 14px;
-    z-index: 330;
-    animation: popIn 0.18s cubic-bezier(0.3, 0, 0.2, 1);
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  @keyframes popIn {
-    from {
-      transform: translate(-50%, -50%) scale(0.94);
-      opacity: 0;
-    }
-    to {
-      transform: translate(-50%, -50%) scale(1);
-      opacity: 1;
-    }
-  }
-
   .select-head {
     display: flex;
     align-items: center;
@@ -185,8 +137,8 @@
     border-radius: var(--radius-md);
     font-size: var(--text-sm);
     font-weight: 600;
-    color: #fff;
-    background: var(--accent);
+    color: var(--on-accent);
+    background: var(--accent-solid);
   }
   .select-all-btn:active {
     transform: scale(0.97);

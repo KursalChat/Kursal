@@ -1,4 +1,5 @@
 import { t, dateLocale } from '#lib/i18n/index.js';
+import { nowTick } from './clock.svelte';
 
 export type TimeFormat = '24h' | '12h';
 
@@ -39,12 +40,18 @@ export function isSameDay(a: number, b: number): boolean {
 
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 
+// The tick makes labels follow midnight. It lags by up to 30 s, so it is not the value.
+function liveNow(): Date {
+  nowTick();
+  return new Date();
+}
+
 // Today / yesterday / weekday within the last week / absolute date beyond that.
 // `withTime` appends the clock, which is what message group headers want and
 // day separators do not.
 export function formatCalendarDay(ts: number, withTime = false): string {
   const d = new Date(ts);
-  const now = new Date();
+  const now = liveNow();
   const suffix = withTime ? ` · ${formatTime(ts)}` : '';
 
   if (d.toDateString() === now.toDateString()) return t('time.today') + suffix;
@@ -53,7 +60,7 @@ export function formatCalendarDay(ts: number, withTime = false): string {
   yesterday.setDate(yesterday.getDate() - 1);
   if (d.toDateString() === yesterday.toDateString()) return t('time.yesterday') + suffix;
 
-  if (now.getTime() - ts < WEEK_MS) {
+  if (ts < now.getTime() && now.getTime() - ts < WEEK_MS) {
     return d.toLocaleDateString(dateLocale(), { weekday: 'long' }) + suffix;
   }
   return (
@@ -69,10 +76,12 @@ export function formatCalendarDay(ts: number, withTime = false): string {
 export function formatTimeShort(ts: number): string {
   if (!ts) return '';
   const d = new Date(ts);
-  const now = new Date();
+  const now = liveNow();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (ts >= startOfToday) return d.toLocaleTimeString(dateLocale(), clockOptions());
-  if (ts >= startOfToday - 6 * 24 * 3600 * 1000) {
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString(dateLocale(), clockOptions());
+  }
+  if (ts < startOfToday && ts >= startOfToday - 6 * 24 * 3600 * 1000) {
     return d.toLocaleDateString(dateLocale(), { weekday: 'short' });
   }
   return d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' });

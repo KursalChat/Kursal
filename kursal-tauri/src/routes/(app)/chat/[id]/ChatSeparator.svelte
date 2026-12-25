@@ -13,7 +13,7 @@
 </script>
 
 {#if variant === 'offline-stored' || variant === 'offline-waiting'}
-  <div class="offline-section" class:waiting={variant === 'offline-waiting'}>
+  <div class={['offline-section', { waiting: variant === 'offline-waiting' }]}>
     {#if variant === 'offline-stored'}
       <CloudUpload size={13} />
     {:else}
@@ -56,6 +56,10 @@
     border-radius: 999px;
     padding: 4px 12px;
     letter-spacing: 0.02em;
+    transition: opacity var(--dur-slow) var(--ease-out);
+  }
+  .day-separator:global([data-stuck]) span {
+    opacity: 0;
   }
   /* Translucency only where color-mix() exists: a color-mix() value containing
      var() computes to `transparent` on engines without it (Chrome < 111). */
@@ -135,7 +139,7 @@
     gap: 10px;
     margin: 12px 0 6px;
     animation: sep-in 0.3s ease both;
-    color: var(--danger);
+    color: var(--accent-hover);
   }
   @keyframes sep-in {
     from {

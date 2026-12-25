@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { log } from '#lib/utils/log.js';
   import {
     Save,
     Trash2,
@@ -31,7 +30,7 @@
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { notifyError } from '#lib/utils/errors.js';
   import { flash } from '#lib/utils/flash.svelte.js';
-  import { formatBytes, bytesToMB, mbToBytes } from '#lib/utils/bytes.js';
+  import { formatBytes } from '#lib/utils/bytes.js';
   import { formatDate } from '#lib/utils/dateFormat.svelte.js';
   import { basename, shortenId } from '#lib/utils/text.js';
   import { identityColor } from '#lib/utils/identityColor.js';
@@ -48,13 +47,27 @@
   import { clearLogs } from '#lib/api/logs.js';
   import { t, dateLocale } from '#lib/i18n/index.js';
 
+  const MB = 1024 * 1024;
+
+  function sizeText(bytes: number): string {
+    return String(Number((bytes / MB).toFixed(2)));
+  }
+
+  function parseSize(text: string): number | null {
+    const mb = Number(text.replace(',', '.'));
+    if (!text.trim() || !Number.isFinite(mb) || mb < 0) return null;
+    return Math.round(mb * MB);
+  }
+
   let shared = $state<SharedFileEntry[]>([]);
   let sharedLoading = $state(false);
+  let sharedFailed = $state(false);
   let filterContact = $state<string>('');
   let filterNeverAccessed = $state(false);
   let selection = $state<Set<string>>(new Set());
 
   let acceptCfg = $state<AutoAcceptConfig>({ ...settingsState.autoAccept });
+  let acceptSize = $state(sizeText(settingsState.autoAccept.sizeCapBytes));
   let acceptSaving = $state(false);
   const acceptSaved = flash();
   const downloadSaved = flash();
@@ -62,6 +75,7 @@
   let downloadCfg = $state<AutoDownloadConfig>({
     ...settingsState.autoDownload,
   });
+  let downloadSize = $state(sizeText(settingsState.autoDownload.limitBytes));
   let downloadSaving = $state(false);
 
   let usage = $state<StorageUsage | null>(null);
@@ -74,6 +88,8 @@
     if (!cfgInitialized) {
       acceptCfg = { ...settingsState.autoAccept };
       downloadCfg = { ...settingsState.autoDownload };
+      acceptSize = sizeText(acceptCfg.sizeCapBytes);
+      downloadSize = sizeText(downloadCfg.limitBytes);
       cfgInitialized = true;
     }
   });
@@ -82,8 +98,10 @@
     sharedLoading = true;
     try {
       shared = await listSharedFiles();
+      sharedFailed = false;
     } catch (e) {
-      log.error(e);
+      sharedFailed = true;
+      notifyError(e, 'settings.storage.errorLoadShared');
     } finally {
       sharedLoading = false;
     }
@@ -94,7 +112,7 @@
     try {
       usage = await getStorageUsage();
     } catch (e) {
-      log.error(e);
+      notifyError(e, 'settings.storage.errorLoadUsage');
     } finally {
       usageLoading = false;
     }
@@ -124,6 +142,20 @@
     });
   });
 
+  const visibleSelection = $derived(filtered.filter((f) => selection.has(f.id)));
+
+  function onAcceptSize(text: string) {
+    acceptSize = text;
+    const sizeCapBytes = parseSize(text) ?? settingsState.autoAccept.sizeCapBytes;
+    acceptCfg = { ...acceptCfg, sizeCapBytes };
+  }
+
+  function onDownloadSize(text: string) {
+    downloadSize = text;
+    const limitBytes = parseSize(text) ?? settingsState.autoDownload.limitBytes;
+    downloadCfg = { ...downloadCfg, limitBytes };
+  }
+
   function toggleSelect(id: string, checked: boolean) {
     const next = new Set(selection);
     if (checked) next.add(id);
@@ -149,8 +181,9 @@
   }
 
   async function handleBulkRevoke() {
-    if (selection.size === 0) return;
-    const count = selection.size;
+    const ids = visibleSelection.map((f) => f.id);
+    const count = ids.length;
+    if (count === 0) return;
     const ok = await confirmDialog({
       title: t('settings.storage.revokeConfirmTitle', { count }),
       message: t('settings.storage.revokeConfirmMessage'),
@@ -160,10 +193,9 @@
     });
     if (!ok) return;
     try {
-      const ids = Array.from(selection);
       await revokeSharedFilesBulk(ids);
-      shared = shared.filter((f) => !selection.has(f.id));
-      selection = new Set();
+      shared = shared.filter((f) => !ids.includes(f.id));
+      selection = new Set([...selection].filter((id) => !ids.includes(id)));
     } catch (e) {
       notifyError(e);
     }
@@ -332,6 +364,7 @@
   <div class="files-head">
     <div class="files-filters">
       <Select
+        ariaLabel={t('settings.storage.tableRecipient')}
         value={filterContact}
         options={contactOptions}
         onchange={(v) => (filterContact = v)}
@@ -348,9 +381,9 @@
       </button>
     </div>
     <div class="files-actions">
-      {#if selection.size > 0}
+      {#if visibleSelection.length > 0}
         <span class="selection-count">
-          {t('settings.storage.selectedCount', { count: selection.size })}
+          {t('settings.storage.selectedCount', { count: visibleSelection.length })}
         </span>
         <button class="bulk-revoke-btn" onclick={handleBulkRevoke}>
           <Trash2 size={12} />
@@ -371,7 +404,9 @@
   {#if sharedLoading}
     <div class="empty">{t('settings.storage.sharedFilesLoading')}</div>
   {:else if filtered.length === 0}
-    <div class="empty">{t('settings.storage.noSharedFiles')}</div>
+    <div class="empty">
+      {sharedFailed ? t('settings.storage.errorLoadShared') : t('settings.storage.noSharedFiles')}
+    </div>
   {:else}
     <div class="table-wrap">
       <table>
@@ -441,6 +476,7 @@
     description={t('settings.storage.acceptFromDescription')}
   >
     <Segmented
+      ariaLabel={t('settings.storage.acceptFromRow')}
       value={acceptCfg.mode}
       options={acceptModes}
       onchange={(v) => (acceptCfg = { ...acceptCfg, mode: v })}
@@ -453,11 +489,12 @@
   >
     <div class="number-input">
       <TextInput
-        type="number"
-        min={0}
+        inputmode="decimal"
         width="84px"
-        value={bytesToMB(acceptCfg.sizeCapBytes)}
-        onchange={(v) => (acceptCfg = { ...acceptCfg, sizeCapBytes: mbToBytes(v) })}
+        ariaLabel={t('settings.storage.sizeCap')}
+        value={acceptSize}
+        onchange={onAcceptSize}
+        onblur={() => (acceptSize = sizeText(acceptCfg.sizeCapBytes))}
       />
       <span class="suffix">{t('settings.storage.mbSuffix')}</span>
     </div>
@@ -484,6 +521,7 @@
     description={t('settings.storage.scopeDescription')}
   >
     <Segmented
+      ariaLabel={t('settings.storage.scopeRow')}
       value={downloadCfg.scope}
       options={scopes}
       onchange={(v) => (downloadCfg = { ...downloadCfg, scope: v })}
@@ -496,11 +534,12 @@
   >
     <div class="number-input">
       <TextInput
-        type="number"
-        min={0}
+        inputmode="decimal"
         width="84px"
-        value={bytesToMB(downloadCfg.limitBytes)}
-        onchange={(v) => (downloadCfg = { ...downloadCfg, limitBytes: mbToBytes(v) })}
+        ariaLabel={t('settings.storage.limitRow')}
+        value={downloadSize}
+        onchange={onDownloadSize}
+        onblur={() => (downloadSize = sizeText(downloadCfg.limitBytes))}
       />
       <span class="suffix">{t('settings.storage.mbSuffix')}</span>
     </div>
@@ -802,7 +841,7 @@
   @media (hover: hover) {
     .bulk-revoke-btn:hover {
       background: var(--danger);
-      color: #fff;
+      color: var(--on-accent);
       border-color: var(--danger);
     }
   }

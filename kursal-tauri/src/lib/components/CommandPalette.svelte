@@ -8,6 +8,7 @@
     User,
     Palette,
     ShieldCheck,
+    Phone,
     Wifi,
     HardDrive,
     Zap,
@@ -29,10 +30,13 @@
   import { notifyError } from '#lib/utils/errors.js';
   import type { MessageResponse } from '#lib/types.js';
   import { trapFocus } from '#lib/utils/focusTrap.js';
+  import { isImeKey } from '#lib/utils/ime.js';
   import { formatTimeShort } from '#lib/utils/dateFormat.svelte.js';
+  import { markdownToPlain } from '#lib/utils/text.js';
   import Avatar from './Avatar.svelte';
   import { t } from '#lib/i18n/index.js';
   import { dragBackdrop } from '#lib/utils/dragBackdrop.js';
+  import { layer } from '#lib/state/overlays.svelte.js';
 
   let { open = $bindable(false), onClose }: { open?: boolean; onClose: () => void } = $props();
 
@@ -127,6 +131,7 @@
     { id: 'account', icon: User },
     { id: 'appearance', icon: Palette },
     { id: 'privacy', icon: ShieldCheck },
+    { id: 'calls', icon: Phone },
     { id: 'network', icon: Wifi },
     { id: 'storage', icon: HardDrive },
     { id: 'advanced', icon: Zap },
@@ -287,14 +292,13 @@
     selectedId = rows[(cur + delta + rows.length) % rows.length].id;
   }
 
+  function back() {
+    if (mode === 'messages') exitMessageSearch();
+    else onClose();
+  }
+
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (mode === 'messages') exitMessageSearch();
-      else onClose();
-      return;
-    }
+    if (isImeKey(e)) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       move(1);
@@ -319,12 +323,13 @@
     class="cp-backdrop"
     role="presentation"
     out:fade={{ duration: 120 }}
-    use:dragBackdrop={onClose}
+    {@attach dragBackdrop(() => onClose())}
   ></div>
   <div
     class="cp-wrap"
     onkeydown={onKeydown}
-    use:trapFocus
+    {@attach trapFocus()}
+    {@attach layer(() => ({ onClose: back }))}
     role="dialog"
     tabindex="0"
     out:fade={{ duration: 120 }}
@@ -357,9 +362,11 @@
           aria-label={t('commandPalette.ariaLabel')}
           bind:value={search}
           oninput={() => (selectedId = null)}
-          placeholder={mode === 'messages'
-            ? t('commandPalette.searchMessagesPlaceholder')
-            : t('commandPalette.placeholder')}
+          placeholder={
+            mode === 'messages'
+              ? t('commandPalette.searchMessagesPlaceholder')
+              : t('commandPalette.placeholder')
+          }
         />
       </div>
       <div
@@ -398,7 +405,7 @@
                     <span class="cp-msg-name">{contactName(m.contactId)}</span>
                     <span class="cp-msg-time">{formatTimeShort(m.timestamp)}</span>
                   </span>
-                  <span class="cp-label">{m.content}</span>
+                  <span class="cp-label" dir="auto">{markdownToPlain(m.content)}</span>
                 </div>
               </button>
             {/each}
@@ -425,7 +432,7 @@
                   {#if it.avatar}
                     <Avatar name={it.avatar.name} src={it.avatar.src} size={22} />
                   {:else if it.icon}
-                    {@const Icon = it.icon}
+                    {const Icon = $derived(it.icon)}
                     <span class="cp-icon"><Icon size={16} /></span>
                   {/if}
                   <span class="cp-label">{it.label}</span>

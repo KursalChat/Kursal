@@ -1,3 +1,5 @@
+import { formatClockFromSeconds } from '#lib/utils/duration.js';
+
 // Live elapsed readout for an active call; ticks every 500ms while active.
 // Must be called during component init (uses $effect).
 export function createCallElapsed(active: () => boolean, startedAt: () => number | null) {
@@ -20,8 +22,7 @@ export function createCallElapsed(active: () => boolean, startedAt: () => number
       return elapsed;
     },
     get label() {
-      const s = Math.floor(elapsed / 1000);
-      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      return formatClockFromSeconds(Math.floor(elapsed / 1000));
     },
   };
 }

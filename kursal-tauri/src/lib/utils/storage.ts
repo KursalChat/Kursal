@@ -45,10 +45,6 @@ export function readStringSet(key: string): Set<string> {
   return new Set(parsed.filter((x): x is string => typeof x === 'string'));
 }
 
-export function writeStringSet(key: string, set: Set<string>): void {
-  writeJson(key, [...set]);
-}
-
 export function readFlag(key: string): boolean {
   return readRaw(key) === '1';
 }

@@ -3,11 +3,10 @@
   import { log } from '#lib/utils/log.js';
   import { getSecurityCode, confirmSecurityCode } from '#lib/api/contacts.js';
   import { contactsState } from '#lib/state/contacts.svelte.js';
-  import { notifications } from '#lib/state/notifications.svelte.js';
   import { errorText } from '#lib/utils/errors.js';
   import { flash } from '#lib/utils/flash.svelte.js';
   import { copyText } from '#lib/utils/clipboard.js';
-  import Modal from './Modal.svelte';
+  import Sheet from './Sheet.svelte';
   import Button from './Button.svelte';
   import { t } from '#lib/i18n/index.js';
 
@@ -31,10 +30,16 @@
   let confirming = $state(false);
   let error = $state<string | null>(null);
 
+  // `contactId` can change under an open dialog, and confirming must only ever
+  // verify the contact whose words are on screen.
+  let codeFor: string | null = null;
+
   async function loadCode() {
+    const id = contactId;
     loading = true;
     try {
-      code = await getSecurityCode(contactId);
+      code = await getSecurityCode(id);
+      codeFor = id;
       error = null;
     } catch (e) {
       error = errorText(e);
@@ -45,11 +50,12 @@
   }
 
   async function handleConfirm() {
+    const id = codeFor;
+    if (!id || id !== contactId) return;
     confirming = true;
     try {
-      await confirmSecurityCode(contactId);
-      contactsState.markVerified(contactId);
-      notifications.push(t('securityCode.successVerified'), 'success');
+      await confirmSecurityCode(id);
+      contactsState.markVerified(id);
       onClose();
     } catch (e) {
       error = errorText(e);
@@ -68,7 +74,7 @@
   });
 </script>
 
-<Modal title={t('securityCode.heading')} {onClose} width={400} padding="32px">
+<Sheet title={t('securityCode.heading')} {onClose} width={400} padding="32px">
   <h2>{t('securityCode.heading')}</h2>
 
   {#if error}
@@ -109,7 +115,7 @@
       <button class="link" onclick={onClose}>{t('securityCode.doLaterButton')}</button>
     {/if}
   {/if}
-</Modal>
+</Sheet>
 
 <style>
   h2,

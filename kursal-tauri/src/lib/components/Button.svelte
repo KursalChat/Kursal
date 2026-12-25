@@ -27,9 +27,7 @@
 </script>
 
 <button
-  class="button {variant}"
-  class:loading
-  class:success={showSuccess}
+  class={['button', variant, { loading, success: showSuccess }]}
   disabled={disabled || loading}
   {onclick}
   aria-busy={loading}
@@ -95,23 +93,14 @@
     }
   }
 
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-
   .button.primary {
     background: var(--accent-solid);
-    color: #fff;
+    color: var(--on-accent);
   }
 
   @media (hover: hover) {
     .button.primary:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--accent-solid), white 10%);
+      background: var(--accent-solid-hover);
     }
   }
 
@@ -130,7 +119,7 @@
 
   .button.danger {
     background: var(--danger);
-    color: #fff;
+    color: var(--on-accent);
     border-color: var(--danger);
   }
 

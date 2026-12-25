@@ -46,8 +46,8 @@
       border-color var(--transition);
   }
   .toggle[data-on='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
   }
   .toggle:disabled {
     opacity: 0.5;
@@ -60,7 +60,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--on-accent);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
     transition: transform var(--transition);
   }

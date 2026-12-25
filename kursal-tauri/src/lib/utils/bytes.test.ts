@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatBytes, formatFileSize, formatBytePair, bytesToMB, mbToBytes } from './bytes';
+import { formatBytes, formatFileSize, formatBytePair } from './bytes';
 
 describe('formatBytes', () => {
   it('picks the largest unit that keeps a whole part', () => {
@@ -28,16 +28,5 @@ describe('formatBytePair', () => {
 
   it('drops the total when it is unknown', () => {
     expect(formatBytePair(2048, null)).toBe('2.0 KB');
-  });
-});
-
-describe('MB conversion', () => {
-  it('round-trips whole megabytes', () => {
-    expect(bytesToMB(mbToBytes('12'))).toBe('12');
-  });
-
-  it('clamps junk input to zero', () => {
-    expect(mbToBytes('-5')).toBe(0);
-    expect(mbToBytes('abc')).toBe(0);
   });
 });

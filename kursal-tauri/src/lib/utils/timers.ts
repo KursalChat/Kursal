@@ -20,23 +20,3 @@ export function cancelKeyed(timers: TimerMap, key?: string): void {
   clearTimeout(timers.get(key));
   timers.delete(key);
 }
-
-export function createLongPress(ms: number) {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  return {
-    start(run: () => void) {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        run();
-      }, ms);
-    },
-    cancel() {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    },
-  };
-}

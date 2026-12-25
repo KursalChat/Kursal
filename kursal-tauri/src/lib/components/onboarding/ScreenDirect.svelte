@@ -18,10 +18,10 @@
 
 <OnboardingScreen {seq}>
   {#snippet scene()}
-    <div class="scene" class:show={seq.at(0)}>
+    <div class={['scene', { show: seq.at(0) }]}>
       <svg viewBox="0 0 640 300" class="art" aria-hidden="true">
         <g filter="url(#ink-wobble)">
-          <g class="desk" class:struck={seq.at(1)}>
+          <g class={['desk', { struck: seq.at(1) }]}>
             <path class="cord" d="M320 118 V140" />
             <path d="M300 164 L309 141 H331 L340 164 Z" />
             <circle cx="320" cy="167" r="5" />

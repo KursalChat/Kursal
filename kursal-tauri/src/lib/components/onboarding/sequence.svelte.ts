@@ -1,7 +1,7 @@
-const REDUCED = '(prefers-reduced-motion: reduce)';
+import { viewport } from '#lib/state/viewport.svelte.js';
 
 export function createSequence(delays: number[]) {
-  const reduced = typeof matchMedia === 'function' && matchMedia(REDUCED).matches;
+  const reduced = viewport.reducedMotion;
   let step = $state(reduced ? delays.length : 0);
   let timers: ReturnType<typeof setTimeout>[] = [];
 

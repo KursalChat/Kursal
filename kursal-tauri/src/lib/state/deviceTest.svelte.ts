@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import { listen } from '@tauri-apps/api/event';
+import { listenTo } from '#lib/api/events.js';
 import {
   listCameras,
   openVideoTxChannel,
@@ -15,7 +15,7 @@ import { VideoReceiver, videoSupported } from '#lib/call/video.js';
 import { notifications } from '#lib/state/notifications.svelte.js';
 import { notifyError } from '#lib/utils/errors.js';
 import { t } from '#lib/i18n/index.js';
-import type { AudioTestPayload, CameraInfo } from '#lib/types.js';
+import type { CameraInfo } from '#lib/types.js';
 
 type AudioTestStatus = 'idle' | 'starting' | 'recording' | 'playing';
 
@@ -54,15 +54,15 @@ function createDeviceTestState() {
   async function listenOnce() {
     if (!browser || listening) return;
     listening = true;
-    await listen<AudioTestPayload>('audio_test', (e) => {
+    await listenTo('audio_test', (p) => {
       if (audioStatus === 'idle' || audioStatus === 'starting') return;
-      if (e.payload.phase === 'done') {
+      if (p.phase === 'done') {
         audioStatus = 'idle';
         audioLevel = 0;
         return;
       }
-      audioStatus = e.payload.phase;
-      audioLevel = e.payload.level;
+      audioStatus = p.phase;
+      audioLevel = p.level;
     });
   }
 

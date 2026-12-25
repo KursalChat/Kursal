@@ -33,4 +33,6 @@ public interface Stream<T> {
      * @return The next item.
      */
     PollResult<StreamPoll<T>> pollNext(Waker waker);
+
+    default void cancel() {}
 }

@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import { listen } from '@tauri-apps/api/event';
+import { listenTo } from '#lib/api/events.js';
 import { notifications } from '#lib/state/notifications.svelte.js';
 import { log } from '#lib/utils/log.js';
 import { isOnlineStatus } from '#lib/utils/presence.js';
@@ -29,7 +29,11 @@ import {
 import { ensurePermission } from '#lib/api/permissions.js';
 import { VideoReceiver, videoSupported } from '#lib/call/video.js';
 import { playSound, stopSound } from '#lib/audio/sounds.js';
-import { clearCallNotification, notifyCall } from '#lib/state/systemNotify.svelte.js';
+import {
+  clearCallNotification,
+  isInDndWindow,
+  notifyCall,
+} from '#lib/state/systemNotify.svelte.js';
 import { isMobile, requestAttention } from '#lib/api/window.js';
 import { contactsState } from '#lib/state/contacts.svelte.js';
 import type {
@@ -69,6 +73,8 @@ function createCallState() {
   let qualityOverridden = $state(false);
   let initialized = false;
   let wasCaller = false;
+  // The core reports a call's end after the UI moved on, sometimes to a new call.
+  let endedCallId: string | null = null;
   let deafenAutoMuted = false;
   let speakerChosen = false;
   let dropTimer: ReturnType<typeof setTimeout> | null = null;
@@ -284,6 +290,7 @@ function createCallState() {
   function reset() {
     endRinging();
     status = 'idle';
+    endedCallId = callId ?? endedCallId;
     callId = null;
     contactId = null;
     muted = false;
@@ -309,6 +316,7 @@ function createCallState() {
   }
 
   function ringInApp(caller: string) {
+    if (contactsState.isMuted(caller) || isInDndWindow()) return;
     playSound('ringtone', { loop: true });
     void notifyCall(contactsState.getById(caller)?.displayName ?? t('notifications.unknownSender'));
     void requestAttention(true);
@@ -336,7 +344,7 @@ function createCallState() {
   }
 
   function applyState(p: CallStatePayload) {
-    if (callId && p.callId !== callId) return;
+    if (p.callId === endedCallId || (callId && p.callId !== callId)) return;
     if (p.state !== 'ringing_in' && p.state !== 'ringing_out') endRinging();
     status = p.state;
     if (p.state === 'connected' && startedAt === null) {
@@ -348,7 +356,8 @@ function createCallState() {
 
   function applyEnded(p: CallEndedPayload) {
     const caller = wasCaller;
-    reset();
+    if (callId ? p.callId === callId : p.callId !== endedCallId) reset();
+    else if (status !== 'idle') return;
     switch (p.reason) {
       case 'declined':
         if (caller) notifications.push(t('chat.call.declined'), 'info');
@@ -391,27 +400,19 @@ function createCallState() {
   async function init() {
     if (!browser || initialized) return;
     initialized = true;
-    await listen<CallIncomingPayload>('call_incoming', (e) => applyIncoming(e.payload));
-    await listen<CallNativeUiFailedPayload>('call_native_ui_failed', (e) =>
-      applyNativeUiFailed(e.payload)
-    );
-    await listen<CallStatePayload>('call_state', (e) => applyState(e.payload));
-    await listen<CallLevelPayload>('call_level', (e) => applyLevel(e.payload));
-    await listen<CallLocalMutePayload>('call_local_mute', (e) => {
-      muted = e.payload.muted;
+    await listenTo('call_incoming', applyIncoming);
+    await listenTo('call_native_ui_failed', applyNativeUiFailed);
+    await listenTo('call_state', applyState);
+    await listenTo('call_level', applyLevel);
+    await listenTo('call_local_mute', (p) => {
+      muted = p.muted;
     });
-    await listen<CallEndedPayload>('call_ended', (e) => applyEnded(e.payload));
-    await listen<ConnectionChangedPayload>('connection_changed', (e) =>
-      applyConnectionChanged(e.payload)
-    );
-    await listen<VideoStatePayload>('video_state', (e) => void applyVideoState(e.payload));
+    await listenTo('call_ended', applyEnded);
+    await listenTo('connection_changed', applyConnectionChanged);
+    await listenTo('video_state', (p) => void applyVideoState(p));
     await ensureTxChannel();
-    await listen<CallPeerVoiceStatePayload>('call_peer_voice_state', (e) =>
-      applyPeerVoiceState(e.payload)
-    );
-    await listen<VideoLocalStatePayload>('video_local_state', (e) =>
-      applyLocalVideoState(e.payload)
-    );
+    await listenTo('call_peer_voice_state', applyPeerVoiceState);
+    await listenTo('video_local_state', applyLocalVideoState);
   }
 
   async function start(targetContactId: string) {
@@ -427,7 +428,14 @@ function createCallState() {
     playSound('ringtone', { loop: true });
     qualityOverridden = false;
     try {
-      callId = await apiStartCall(targetContactId);
+      const id = await apiStartCall(targetContactId);
+      // Hung up before the core had a call to hang up.
+      if ((status as CallStatus) === 'idle') {
+        endedCallId = id;
+        void apiHangup(id).catch(() => {});
+        return;
+      }
+      callId = id;
       try {
         sampleRate = await apiGetSampleRate();
       } catch {
@@ -601,6 +609,10 @@ function createCallState() {
     },
     get peerDeafened() {
       return peerDeafened;
+    },
+    // An incoming call only shows a card, so the app behind it stays in use.
+    get fullscreen() {
+      return expanded && status !== 'idle' && status !== 'ringing_in';
     },
     get expanded() {
       return expanded;

@@ -4,7 +4,10 @@ function pad2(n: number): string {
 
 export function formatClockFromSeconds(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const rest = pad2(s % 60);
+  return hours > 0 ? `${hours}:${pad2(minutes)}:${rest}` : `${minutes}:${rest}`;
 }
 
 export function formatClock(ms: number): string {

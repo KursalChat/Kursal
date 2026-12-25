@@ -39,11 +39,3 @@ export function formatBytePair(done: number, total: number | null | undefined): 
   if (!total) return `${doneText} ${unit}`;
   return `${doneText} / ${(total / div).toFixed(decimals)} ${unit}`;
 }
-
-export function bytesToMB(bytes: number): string {
-  return String(Math.round(bytes / MB));
-}
-
-export function mbToBytes(mb: string): number {
-  return Math.max(0, Math.floor(Number(mb) || 0)) * MB;
-}

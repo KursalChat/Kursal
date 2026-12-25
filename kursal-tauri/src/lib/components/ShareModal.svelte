@@ -4,7 +4,7 @@
   import { copyText } from '#lib/utils/clipboard.js';
   import { renderQrDataUrl } from '#lib/utils/qr.js';
   import { flash } from '#lib/utils/flash.svelte.js';
-  import Modal from './Modal.svelte';
+  import Sheet from './Sheet.svelte';
   import Button from './Button.svelte';
   import { t } from '#lib/i18n/index.js';
 
@@ -22,7 +22,7 @@
   }
 </script>
 
-<Modal {title} {onClose}>
+<Sheet {title} {onClose}>
   <h2>{title}</h2>
 
   <div class="qr-card">
@@ -45,7 +45,7 @@
     {t('share.copyLink')}
   </Button>
   <button class="link" onclick={onClose}>{t('share.close')}</button>
-</Modal>
+</Sheet>
 
 <style>
   h2 {

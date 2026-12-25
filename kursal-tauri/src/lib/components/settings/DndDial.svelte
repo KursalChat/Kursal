@@ -178,6 +178,23 @@
     } catch {}
   }
 
+  function onSliderKeydown(e: KeyboardEvent, value: number, adjust: (min: number) => void) {
+    if (disabled) return;
+    const next: Record<string, number> = {
+      ArrowRight: value + SNAP,
+      ArrowUp: value + SNAP,
+      ArrowLeft: value - SNAP,
+      ArrowDown: value - SNAP,
+      PageUp: value + 60,
+      PageDown: value - 60,
+      Home: 0,
+      End: 1440 - SNAP,
+    };
+    if (!(e.key in next)) return;
+    e.preventDefault();
+    adjust(next[e.key]);
+  }
+
   const hourTicks = Array.from({ length: 24 }, (_, i) => i);
   const hourLabels = [0, 3, 6, 9, 12, 15, 18, 21];
 </script>
@@ -197,25 +214,23 @@
     <circle cx="150" cy="150" r={R} class="track" />
 
     {#each hourTicks as h}
-      {@const major = h % 6 === 0}
-      {@const a = h * 15}
-      {@const p1 = polar(a, 114)}
-      {@const p2 = polar(a, major ? 122 : 118)}
+      {const major = $derived(h % 6 === 0)}
+      {const a = $derived(h * 15)}
+      {const p1 = $derived(polar(a, 114))}
+      {const p2 = $derived(polar(a, major ? 122 : 118))}
       <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} class="tick" data-major={major} />
     {/each}
 
     {#each hourLabels as h}
-      {@const p = polar(h * 15, 135)}
+      {const p = $derived(polar(h * 15, 135))}
       <text x={p.x} y={p.y} class="hour-label">{h}</text>
     {/each}
 
     <path d={arcD} class="arc" data-dragging={dragMode !== null} />
 
-    <text x="150" y="142" class="center-time">
-      {fmtTime(startMin)} → {fmtTime(endMin)}
-    </text>
+    <text x="150" y="142" class="center-time">{fmtTime(startMin)} → {fmtTime(endMin)}</text>
     <text x="150" y="164" class="center-dur">
-      {fmtDuration(duration)} muted
+      {t('settings.account.dndMutedDuration', { duration: fmtDuration(duration) })}
     </text>
 
     <g class="handle-g" data-active={dragMode === 'start' || focused === 'start'}>
@@ -234,6 +249,7 @@
         aria-valuemax={1439}
         aria-valuenow={startMin}
         aria-valuetext={fmtTime(startMin)}
+        onkeydown={(e) => onSliderKeydown(e, startMin, adjustStart)}
         onfocus={() => (focused = 'start')}
         onblur={() => (focused = focused === 'start' ? null : focused)}
       />
@@ -255,6 +271,7 @@
         aria-valuemax={1439}
         aria-valuenow={endMin}
         aria-valuetext={fmtTime(endMin)}
+        onkeydown={(e) => onSliderKeydown(e, endMin, adjustEnd)}
         onfocus={() => (focused = 'end')}
         onblur={() => (focused = focused === 'end' ? null : focused)}
       />
@@ -351,7 +368,7 @@
     transition: r 120ms ease;
   }
   .handle-inner {
-    fill: #fff;
+    fill: var(--on-accent);
     pointer-events: none;
     opacity: 0.95;
   }

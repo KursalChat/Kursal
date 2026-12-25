@@ -28,6 +28,20 @@ export function basename(path: string): string {
   return i >= 0 ? path.slice(i + 1) : path;
 }
 
+const SPOILER_MASK = '▒▒▒';
+
+// For anywhere a message shows outside its bubble. Spoilers stay hidden.
+export function markdownToPlain(content: string): string {
+  return content
+    .replace(/\|\|[\s\S]+?\|\|/g, SPOILER_MASK)
+    .replace(/```[^\n]*\n?([\s\S]*?)```/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/!?\[([^\]]*)\]\(([^)]*)\)/g, (_, label: string, url: string) => label || url)
+    .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=[^\w*]|$)/gm, '$1$2')
+    .replace(/^ {0,3}(#{1,6} +|> +|[-*+] +)/gm, '');
+}
+
 export function extensionOf(filename: string): string {
   const dot = filename.lastIndexOf('.');
   return dot < 0 ? '' : filename.slice(dot + 1).toLowerCase();

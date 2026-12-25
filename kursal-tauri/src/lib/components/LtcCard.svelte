@@ -20,7 +20,6 @@
   import { canShareFiles, shareAnchor, shareFile } from '#lib/api/share.js';
   import { ltcState } from '#lib/state/ltc.svelte.js';
   import { confirmDialog } from '#lib/state/confirm.svelte.js';
-  import { notifications } from '#lib/state/notifications.svelte.js';
   import { t } from '#lib/i18n/index.js';
   import { parseError, notifyError } from '#lib/utils/errors.js';
   import { formatBytes } from '#lib/utils/bytes.js';
@@ -123,17 +122,10 @@
         ],
       });
 
-      if (!path) {
-        notifications.push(t('addContact.ltc.saveCancelled'), 'info');
-        return;
-      }
-
+      if (!path) return;
       await writeFile(path, bytes);
-      notifications.push(t('addContact.ltc.exportSuccess'), 'success');
     } catch (e) {
-      if (parseError(e).message.toLowerCase().includes('cancel')) {
-        notifications.push(t('addContact.ltc.saveCancelled'), 'info');
-      } else {
+      if (!parseError(e).message.toLowerCase().includes('cancel')) {
         notifyError(e, 'addContact.ltc.exportError');
       }
     } finally {
@@ -172,8 +164,11 @@
     }
   }
 
+  // An expired card has nothing left to carry over, so it starts from its original length.
   function remainingTtl(): number | null {
-    return status.expiresAt === null ? null : Math.max(0, status.expiresAt - now);
+    if (status.expiresAt === null) return null;
+    const left = status.expiresAt - now;
+    return left > 0 ? left : status.expiresAt - status.createdAt;
   }
 
   function startEditing() {
@@ -187,7 +182,6 @@
     try {
       await ltcState.updateLimits(draftMaxUses, draftTtl);
       editing = false;
-      notifications.push(t('addContact.ltc.limitsSaved'), 'success');
     } catch (e) {
       notifyError(e, 'addContact.ltc.limitsError');
     } finally {
@@ -207,7 +201,6 @@
     const ttl = remainingTtl();
     try {
       await ltcState.create(status.maxUses, ttl);
-      notifications.push(t('addContact.ltc.regenerated'), 'success');
     } catch (e) {
       notifyError(e, 'addContact.ltc.createError');
     }
@@ -224,14 +217,13 @@
 
     try {
       await ltcState.revoke();
-      notifications.push(t('addContact.ltc.revoked'), 'success');
     } catch (e) {
       notifyError(e, 'addContact.ltc.revokeError');
     }
   }
 </script>
 
-<div class="card" class:dead>
+<div class={['card', { dead }]}>
   <div class="row">
     <span class="icon"><FileText size={17} /></span>
 
@@ -242,7 +234,7 @@
         <span class="dot">·</span>
         {usesLabel()}
         <span class="dot">·</span>
-        <span class:alert={dead}>{expiryLabel()}</span>
+        <span class={{ alert: dead }}>{expiryLabel()}</span>
       </span>
     </span>
 
@@ -262,9 +254,11 @@
         disabled={downloading}
         onclick={handleDownload}
       >
-        {#if downloading}<Spinner size={14} color="currentColor" />{:else}<Download
-            size={15}
-          />{/if}
+        {#if downloading}
+          <Spinner size={14} color="currentColor" />
+        {:else}
+          <Download size={15} />
+        {/if}
       </button>
       {#if canShareFiles}
         <button

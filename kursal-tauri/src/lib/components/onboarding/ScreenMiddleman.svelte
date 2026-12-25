@@ -18,7 +18,7 @@
 
 <OnboardingScreen {seq}>
   {#snippet scene()}
-    <div class="scene" class:show={seq.at(0)}>
+    <div class={['scene', { show: seq.at(0) }]}>
       <svg viewBox="0 0 640 290" class="art" aria-hidden="true">
         <g filter="url(#ink-wobble)">
           <g class="lamp">

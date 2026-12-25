@@ -11,8 +11,7 @@
 </script>
 
 <button
-  class="next"
-  class:show
+  class={['next', { show }]}
   {onclick}
   disabled={disabled || !show}
   tabindex={show ? 0 : -1}

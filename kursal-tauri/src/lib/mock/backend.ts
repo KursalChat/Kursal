@@ -303,6 +303,12 @@ function command(cmd: string, a: Args): unknown {
       const half = Math.floor((a.limit ?? 50) / 2);
       return l.slice(Math.max(0, at - half), at + half + 1);
     }
+    case 'get_file_messages': {
+      const l = list(cid).filter((m) => m.fileDetails);
+      const at = a.before ? l.findIndex((m) => m.id === a.before) : -1;
+      const end = at >= 0 ? at : l.length;
+      return l.slice(Math.max(0, end - (a.limit ?? 60)), end).reverse();
+    }
     case 'search_messages':
     case 'search_messages_global': {
       const q = (a.query ?? '').toLowerCase();
@@ -617,6 +623,7 @@ function command(cmd: string, a: Args): unknown {
     case 'send_read_receipts':
     case 'set_delayed_unseen':
     case 'flush_offline':
+    case 'sync_offline_now':
     case 'video_rx_channel':
     case 'video_tx_channel':
     case 'set_mute':

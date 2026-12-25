@@ -10,7 +10,7 @@
   let { show, variant = 'body', children }: Props = $props();
 </script>
 
-<p class="line {variant}" class:show>{@render children()}</p>
+<p class={['line', variant, { show }]}>{@render children()}</p>
 
 <style>
   .line {

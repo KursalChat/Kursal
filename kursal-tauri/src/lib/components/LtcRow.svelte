@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { notifyError } from '#lib/utils/errors.js';
-  import { notifications } from '#lib/state/notifications.svelte.js';
   import { ltcState } from '#lib/state/ltc.svelte.js';
   import Button from '#lib/components/Button.svelte';
   import ConnectRow from '#lib/components/ConnectRow.svelte';
@@ -26,7 +25,6 @@
     creating = true;
     try {
       await ltcState.create(newMaxUses, newTtl);
-      notifications.push(t('addContact.ltc.created'), 'success');
     } catch (e) {
       notifyError(e, 'addContact.ltc.createError');
     } finally {

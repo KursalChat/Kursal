@@ -20,7 +20,7 @@
 
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const list = contactsState.contacts;
+    const list = contactsState.messageable;
     return q ? list.filter((c) => c.displayName.toLowerCase().includes(q)) : list;
   });
 
@@ -41,7 +41,7 @@
   maxHeight="min(80vh, 560px, calc(var(--safe-h) - 32px))"
   onClose={onCancel}
 >
-  {#if contactsState.contacts.length === 0}
+  {#if contactsState.messageable.length === 0}
     <div class="empty">{t('shareTarget.emptyContacts')}</div>
   {:else if filtered.length === 0}
     <div class="empty">{t('shareTarget.noContacts')}</div>

@@ -41,9 +41,9 @@
 </script>
 
 {#if visible && contact}
-  <div class="pill" use:snapDrag={PILL_DRAG}>
+  <div class="pill" {@attach snapDrag(PILL_DRAG)}>
     <button class="grab" onclick={() => callState.maximize()} aria-label={t('chat.call.expand')}>
-      <span class="ava" class:live>
+      <span class={['ava', { live }]}>
         <Avatar name={contact.displayName} src={contact.avatarPath} size={28} />
         {#if isConnected && callState.peerDeafened}
           <span class="vs-badge" title={t('chat.call.peerDeafened')}>
@@ -63,8 +63,7 @@
     </button>
     <div class="quick">
       <button
-        class="mini"
-        class:active={callState.muted}
+        class={['mini', { active: callState.muted }]}
         aria-pressed={callState.muted}
         onclick={() => callState.toggleMute()}
         aria-label={callState.muted ? t('chat.call.unmute') : t('chat.call.mute')}
@@ -152,7 +151,7 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    color: #fff;
+    color: var(--on-accent);
     background: var(--danger);
     border: 1.5px solid var(--surface);
   }
@@ -219,7 +218,7 @@
   }
   .mini.hangup {
     background: var(--danger);
-    color: #fff;
+    color: var(--on-accent);
   }
   @media (hover: hover) {
     .mini.hangup:hover {

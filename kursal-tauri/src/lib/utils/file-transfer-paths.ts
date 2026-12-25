@@ -1,4 +1,4 @@
-import { copyFile, readFile, writeFile } from '@tauri-apps/plugin-fs';
+import { copyFile, readFile, remove, writeFile } from '@tauri-apps/plugin-fs';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import {
   availableSpace,
@@ -6,6 +6,7 @@ import {
   resolveDownloadPath,
 } from '#lib/api/messages.js';
 import { isMobile } from '#lib/api/window.js';
+import { log } from '#lib/utils/log.js';
 
 export const LARGE_FILE_PROMPT_BYTES = 100 * 1024 * 1024;
 
@@ -51,10 +52,19 @@ export function filenameFromPath(value: string): string {
  * The filename survives untouched; uniqueness lives in the directory the core
  * picks, never in the filename itself.
  */
-async function stagePendingBytes(bytes: Uint8Array, filename: string): Promise<string> {
-  const path = await createOutgoingPendingPath(filename);
-  await writeFile(path, bytes);
-  return path;
+async function stagePendingBytes(bytes: Uint8Array, filename: string): Promise<PreparedFile> {
+  const backendPath = await createOutgoingPendingPath(filename);
+  await writeFile(backendPath, bytes);
+  return { backendPath, filename, staged: true };
+}
+
+/** Deletes a staged copy that won't be sent. Never call it on a user's own file. */
+export async function discardStaged(path: string): Promise<void> {
+  try {
+    await remove(path);
+  } catch (e) {
+    log.warn('Failed to delete a staged file:', e);
+  }
 }
 
 function extractPath(raw: unknown): string {
@@ -72,6 +82,8 @@ function extractPath(raw: unknown): string {
 export interface PreparedFile {
   backendPath: string;
   filename: string;
+  // A copy Kursal made, as opposed to the user's own file.
+  staged?: boolean;
 }
 
 function extractPaths(raw: unknown): string[] {
@@ -89,11 +101,20 @@ export type PickerMode = 'media' | 'document';
  * Desktop file picker, and the iOS media/document pickers. Android instead picks
  * through the webview's own file inputs (see AttachSheet): its dialog plugin hands
  * back opaque content:// ids with no real filename, while iOS returns real paths.
+ * Those point into Caches, where iOS can delete them and a later pick of the same
+ * name overwrites them, so they are copied to a staging slot first.
  */
 export async function pickFilesForSend(pickerMode?: PickerMode): Promise<PreparedFile[]> {
   const selected = await open({ multiple: true, directory: false, pickerMode });
-  const raws = extractPaths(selected);
-  return await Promise.all(raws.map((r) => prepareOfferSourcePath(r)));
+  const files = await Promise.all(extractPaths(selected).map((r) => prepareOfferSourcePath(r)));
+  if (!isMobile) return files;
+  return await Promise.all(
+    files.map(async ({ backendPath: source, filename }) => {
+      const backendPath = await createOutgoingPendingPath(filename);
+      await copyFile(source, backendPath);
+      return { backendPath, filename, staged: true };
+    })
+  );
 }
 
 /**
@@ -115,8 +136,7 @@ export async function prepareOfferFromFile(
   fallbackName: string
 ): Promise<PreparedFile> {
   const filename = sanitizeFilename(file.name || fallbackName);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  return { backendPath: await stagePendingBytes(bytes, filename), filename };
+  return stagePendingBytes(new Uint8Array(await file.arrayBuffer()), filename);
 }
 
 /** Pasted image bytes, which arrive without any name of their own. */
@@ -124,7 +144,7 @@ export async function prepareOfferFromBytes(
   bytes: Uint8Array,
   filename: string
 ): Promise<PreparedFile> {
-  return { backendPath: await stagePendingBytes(bytes, filename), filename };
+  return stagePendingBytes(bytes, filename);
 }
 
 export function needsDestinationPrompt(sizeBytes: number, freeBytes: number | null): boolean {

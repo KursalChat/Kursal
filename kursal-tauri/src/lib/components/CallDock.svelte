@@ -36,7 +36,7 @@
         aria-label={t('chat.call.expand')}
         title={t('chat.call.expand')}
       >
-        <span class="ava" class:live={callState.peerSpeaking}>
+        <span class={['ava', { live: callState.peerSpeaking }]}>
           <Avatar name={contact.displayName} src={contact.avatarPath} size={26} />
           {#if isConnected && callState.peerDeafened}
             <span class="vs-badge" title={t('chat.call.peerDeafened')}>
@@ -117,7 +117,7 @@
     width: 15px;
     height: 15px;
     border-radius: 50%;
-    color: #fff;
+    color: var(--on-accent);
     background: var(--danger);
     border: 1.5px solid var(--surface-soft);
   }
@@ -149,7 +149,7 @@
     width: 30px;
     height: 30px;
     border-radius: var(--radius-md);
-    color: #fff;
+    color: var(--on-accent);
     background: var(--danger);
     flex-shrink: 0;
     transition: filter var(--transition);

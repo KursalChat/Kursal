@@ -22,6 +22,7 @@ pub const TABLE_MESSAGES: TableDefinition<&str, &[u8]> = TableDefinition::new("m
 pub const TABLE_LTC_CACHE: TableDefinition<&str, &[u8]> = TableDefinition::new("ltc_cache");
 pub const TABLE_SETTINGS: TableDefinition<&str, &[u8]> = TableDefinition::new("settings");
 pub const TABLE_PINNED: TableDefinition<&str, &[u8]> = TableDefinition::new("pinned");
+pub const TABLE_FILES: TableDefinition<&str, &[u8]> = TableDefinition::new("files");
 pub const TABLE_FILE_TRANSFERS: TableDefinition<&str, &[u8]> =
     TableDefinition::new("file_transfers");
 pub const TABLE_PENDING_ACK: TableDefinition<&str, &[u8]> = TableDefinition::new("pending_ack");

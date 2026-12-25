@@ -119,7 +119,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #fff;
+    color: var(--on-accent);
     transition:
       transform var(--transition),
       filter var(--transition);

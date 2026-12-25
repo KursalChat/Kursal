@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Save, Plus, RefreshCw, Copy, Check } from '@lucide/svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { onEvent } from '#lib/api/events.js';
   import { isMobile } from '#lib/api/window.js';
   import { copyText } from '#lib/utils/clipboard.js';
   import ShareModal from '#lib/components/ShareModal.svelte';
@@ -40,7 +40,7 @@
   let initialized = $state(settingsState.loaded);
 
   onMount(() => {
-    const unlisten = listen('reachability_changed', () => void refreshStatus());
+    const unlisten = onEvent('reachability_changed', () => void refreshStatus());
 
     void (async () => {
       await settingsState.load();
@@ -53,7 +53,7 @@
       refreshStatus();
     })();
 
-    return () => void unlisten.then((off) => off());
+    return unlisten;
   });
 
   const relayDirty = $derived(
@@ -102,7 +102,6 @@
     portSaving = true;
     try {
       await settingsState.setPort(parsed);
-      notifications.push(t('settings.network.successPortSaved'), 'success');
     } catch (e) {
       notifyError(e);
     } finally {
@@ -113,6 +112,7 @@
   async function toggleNearby(value: boolean) {
     try {
       await settingsState.setNearby(value);
+      notifications.push(t('settings.privacy.infoRestartRequired'), 'info');
     } catch (e) {
       notifyError(e);
     }
@@ -327,7 +327,7 @@
 >
   {#snippet right()}
     {#if totalNodes > 0}
-      <span class="summary-pill" class:ok={reachableNodes > 0}>
+      <span class={['summary-pill', { ok: reachableNodes > 0 }]}>
         {t('settings.network.groupUpSummary', {
           up: String(reachableNodes),
           total: String(totalNodes),
@@ -370,8 +370,7 @@
             </span>
           {/if}
           <button
-            class="node-link"
-            class:confirmed={copiedExport.active}
+            class={['node-link', { confirmed: copiedExport.active }]}
             disabled={nodes.custom.length === 0}
             onclick={exportNodes}
           >
@@ -388,7 +387,8 @@
           <textarea
             class="node-import-area"
             placeholder={t('settings.network.importPlaceholder')}
-            bind:value={importText}></textarea>
+            bind:value={importText}
+          ></textarea>
           <Button
             onclick={importNodes}
             loading={importing}
@@ -457,6 +457,7 @@
         <TextInput
           type="text"
           placeholder={t('settings.network.portPlaceholder')}
+          ariaLabel={t('settings.network.listeningPortRow')}
           width="110px"
           bind:value={port}
         />
@@ -474,11 +475,12 @@
         {#each listenAddressGroups as addressGroup (addressGroup[0])}
           <div class="listen-row">
             <button
-              class="node-remove"
-              class:confirmed={copiedAddr.has(addressGroup.join('\n'))}
-              aria-label={copiedAddr.has(addressGroup.join('\n'))
-                ? t('common.copied')
-                : t('settings.network.copyAriaLabel')}
+              class={['node-remove', { confirmed: copiedAddr.has(addressGroup.join('\n')) }]}
+              aria-label={
+                copiedAddr.has(addressGroup.join('\n'))
+                  ? t('common.copied')
+                  : t('settings.network.copyAriaLabel')
+              }
               onclick={() => copyAddr(addressGroup)}
             >
               {#if copiedAddr.has(addressGroup.join('\n'))}
@@ -527,7 +529,7 @@
     bind:open={relayOpen}
   >
     {#snippet right()}
-      <span class="summary-pill" class:ok={reachability === 'public'}>
+      <span class={['summary-pill', { ok: reachability === 'public' }]}>
         {t(`settings.network.reachability_${reachability}`)}
       </span>
     {/snippet}
@@ -558,6 +560,7 @@
         min={1}
         max={100000}
         width="96px"
+        ariaLabel={t('settings.network.maxConnectionsRow')}
         value={String(relay.maxConnections)}
         onchange={(v) => (relay = { ...relay, maxConnections: Number(v) || 0 })}
       />
@@ -571,6 +574,7 @@
         min={1}
         max={10000}
         width="96px"
+        ariaLabel={t('settings.network.maxPerIpRow')}
         value={String(relay.maxConnectionsPerIp)}
         onchange={(v) => (relay = { ...relay, maxConnectionsPerIp: Number(v) || 0 })}
       />

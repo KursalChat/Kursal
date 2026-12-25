@@ -2,6 +2,7 @@
   import { Pin, List, X, ChevronUp, ChevronDown } from '@lucide/svelte';
   import type { MessageResponse } from '#lib/types.js';
   import { t } from '#lib/i18n/index.js';
+  import { layer } from '#lib/state/overlays.svelte.js';
   import { getMessagePreview, formatGroupTime } from './chat-utils';
 
   interface Props {
@@ -57,22 +58,13 @@
       popListEl?.querySelector('.pin-pop-row.current')?.scrollIntoView({ block: 'nearest' });
     });
   }
-
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && showPopover) {
-      showPopover = false;
-      e.stopPropagation();
-    }
-  }
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 {#if len > 0 && current}
   <div class="pin-bar">
     <span class="pin-rail" aria-hidden="true">
       {#each segs as i (i)}
-        <span class="rail-seg" class:active={i === activeSeg}></span>
+        <span class={['rail-seg', { active: i === activeSeg }]}></span>
       {/each}
     </span>
 
@@ -109,8 +101,7 @@
     {/if}
 
     <button
-      class="pin-list-btn"
-      class:active={showPopover}
+      class={['pin-list-btn', { active: showPopover }]}
       onclick={() => (showPopover ? (showPopover = false) : openPopover())}
       title={t('chat.pin.showAll')}
       aria-label={t('chat.pin.showAll')}
@@ -120,14 +111,19 @@
 
     {#if showPopover}
       <div class="pin-pop-backdrop" onclick={() => (showPopover = false)} role="presentation"></div>
-      <div class="pin-pop" role="dialog" aria-label={t('chat.pin.title')}>
+      <div
+        class="pin-pop"
+        role="dialog"
+        aria-label={t('chat.pin.title')}
+        {@attach layer(() => ({ onClose: () => (showPopover = false) }))}
+      >
         <div class="pin-pop-head">
           <span class="pin-pop-title">{t('chat.pin.title')}</span>
           <span class="pin-pop-count">{len}</span>
         </div>
         <div class="pin-pop-list" bind:this={popListEl}>
           {#each order as m (m.id)}
-            <div class="pin-pop-row" class:current={m.id === current.id}>
+            <div class={['pin-pop-row', { current: m.id === current.id }]}>
               <button
                 class="pin-pop-jump"
                 onclick={() => {
@@ -135,7 +131,7 @@
                   showPopover = false;
                 }}
               >
-                <span class="pin-dot" class:sent={m.direction === 'sent'}></span>
+                <span class={['pin-dot', { sent: m.direction === 'sent' }]}></span>
                 <span class="pin-pop-body">
                   <span class="pin-pop-preview">{preview(m)}</span>
                   <span class="pin-pop-time">{formatGroupTime(m.timestamp)}</span>

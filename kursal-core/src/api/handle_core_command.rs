@@ -873,11 +873,9 @@ pub async fn handle_core_command(
                 let recv_key = format!("recv:{contact_id}:{offer_id}");
                 let prog_key = format!("recvprog:{contact_id}:{offer_id}");
 
-                let entry_bytes =
-                    db.raw_read(TABLE_FILE_TRANSFERS, &recv_key)?
-                        .ok_or(KursalError::Storage(
-                            "Could not find file offer".to_string(),
-                        ))?;
+                let entry_bytes = db
+                    .raw_read(TABLE_FILE_TRANSFERS, &recv_key)?
+                    .ok_or(KursalError::FileOfferNotFound)?;
 
                 let entry = FileIncomingEntry::deserialize(&entry_bytes)?;
 
@@ -958,6 +956,7 @@ pub async fn handle_core_command(
                                     contact_id: contact_uid.clone(),
                                     transfer_id: MessageId(offer_id_bytes),
                                     save_path: save_path.clone(),
+                                    dimensions: None,
                                 })
                                 .await
                                 .ok();

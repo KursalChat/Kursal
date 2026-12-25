@@ -24,7 +24,6 @@
       "scanCta": "Scan hun code",
       "shareButton": "Uitnodiging sturen",
       "theirCodeTitle": "Hun code",
-      "unverifiedToast": "Contact toegevoegd. Verifieer de beveiligingscode zodra u kunt.",
       "yourCodeTitle": "Uw code"
     },
     "ltc": {
@@ -55,12 +54,9 @@
       },
       "createButton": "Code creëren",
       "createError": "Kon de code niet creëren",
-      "created": "Langetermijncode gecreëerd",
       "expiredError": "Deze langetermijncode is vervallen. Vraag uw contact om een nieuwe te genereren.",
       "exportError": "Het bestand exporteren mislukte",
-      "exportSuccess": "Langetermijncode gereed",
       "fileFilter": "Kursal-databestand",
-      "importSuccess": "Langetermijncode geïmporteerd",
       "inProgressError": "U bent al aan het koppelen met deze persoon. Probeer het straks opnieuw.",
       "invalidFileError": "Ongeldig bestand. Selecteer alstublieft een geldige .kursal langetermijncode.",
       "invalidFileType": "Ongeldig bestandstype. Selecteer alstublieft een .kursal bestand.",
@@ -80,21 +76,17 @@
         "usesUnlimited": "Onbeperkt aantal"
       },
       "limitsError": "Kon de limieten niet wijzigen",
-      "limitsSaved": "Limieten gewijzigd",
       "peerConflictError": "Deze code wijst naar een apparaat die al van een van uw contacten is.",
       "pickerUnavailable": "Bestandskiezer niet beschikbaar",
       "regenerateConfirmButton": "Vervangen",
       "regenerateConfirmMessage": "Elke kopie van het huidige bestand stopt direct met werken. Iedereen die er nog steeds een behoudt zal u niet meer kunnen bereiken.",
       "regenerateConfirmTitle": "Deze code vervangen?",
-      "regenerated": "Nieuwe langetermijncode gecreëerd",
       "republishError": "Kon niet uitgeven aan het netwerk",
       "revokeConfirmButton": "Intrekken",
       "revokeConfirmMessage": "Elke kopie van het bestand stopt direct met werken. U kunt op elk gewenst moment een nieuwe code creëren.",
       "revokeConfirmTitle": "Deze code intrekken?",
       "revokeError": "Kon de code niet intrekken",
-      "revoked": "Langetermijncode ingetrokken",
       "rotationError": "Kon die instelling niet wijzigen",
-      "saveCancelled": "Opslaan geannuleerd",
       "saveDialog": "Langetermijncode opslaan",
       "selfError": "Dat is uw eigen contactcode, u kunt niet uzelf toevoegen.",
       "shareError": "Kon het deelmenu niet openen",
@@ -109,10 +101,7 @@
       "acceptFailed": "Het mislukte om de verbinding te accepteren",
       "bluetoothDeniedDescription": "De Bluetooth-machtiging was geweigerd, dus alleen Wi-Fi-detectie is actief. Controleer de systeemmachtigingen om peers via Bluetooth te vinden.",
       "connectButton": "Verbinden",
-      "connectionAccepted": "Verbinding geaccepteerd",
-      "connectionDeclined": "Verbinding geweigerd",
       "connectionFailed": "Het mislukte om te verbinden met de peer",
-      "connectionSent": "Verbindingsverzoek verzonden",
       "declineButton": "Weigeren",
       "declineFailed": "Het mislukte om de verbinding te weigeren",
       "discoveryFailed": "Het mislukte om dichtbij-detectie te starten",
@@ -205,21 +194,11 @@
   },
   "chat": {
     "actionSheet": {
-      "backdropAriaLabel": "Sluiten",
-      "copy": "Kopiëren",
-      "delete": "Verwijderen",
       "dialogAriaLabel": "Berichtacties",
-      "edit": "Bewerken",
-      "forward": "Doorsturen",
-      "markUnread": "Markeer als ongelezen",
       "moreEmojiAriaLabel": "Meer emoji",
-      "pin": "Vastmaken",
-      "reply": "Reageer",
-      "selectText": "Tekst selecteren",
-      "unpin": "Losmaken"
+      "selectText": "Tekst selecteren"
     },
     "attach": {
-      "backdropAriaLabel": "Sluiten",
       "camera": "Camera",
       "dialogAriaLabel": "Een bestand bijvoegen",
       "files": "Bestanden",
@@ -366,8 +345,6 @@
       "errorDeleteMessage": "Het mislukte om het bericht te verwijderen",
       "deleteForEveryoneTitle": "Bericht voor iedereen verwijderen?",
       "deleteForEveryoneMessage": "Dit bericht wordt verwijderd voor u en de ontvanger. Dit kan niet ongedaan worden gemaakt.",
-      "deleteLocalTitle": "Bericht verwijderen?",
-      "deleteLocalMessage": "Dit bericht wordt van dit apparaat verwijderd. Dit kan niet ongedaan worden gemaakt.",
       "deleteConfirm": "Verwijderen",
       "errorDownloadAll": "Kon {count} afbeelding(en) niet downloaden.",
       "errorEditMessage": "Het mislukte om het bericht te bewerken",
@@ -389,9 +366,6 @@
       "sayHi": "Zwaai naar {name}",
       "shareBanner": "Uw profiel met {name} delen?",
       "shareBannerButton": "Delen",
-      "successDeleted": "Bericht verwijderd",
-      "successProfileQueued": "Profiel wordt gedeeld zodra {name} online is",
-      "successProfileShared": "Profiel gedeeld",
       "tooLongConfirm": "Als bestand versturen",
       "tooLongMessage": "Dat zijn {length} karakters en het limiet is {max}. Het in plaats daar van versturen als een tekstbestand?",
       "tooLongTitle": "Bericht is te lang",
@@ -424,12 +398,10 @@
     "forward": {
       "noContacts": "Geen contacten",
       "searchPlaceholder": "Contacten zoeken",
-      "success": "Doorgestuurd naar {name}",
       "title": "Doorsturen naar…"
     },
     "header": {
       "connectionInfo": "Verbingdingsinfo",
-      "openSidebar": "Zijbalk openen",
       "search": "Berichten zoeken",
       "verifyIdentity": "Identiteit verifiëren",
       "viewProfile": "Profiel bekijken"
@@ -532,7 +504,6 @@
     "noAddresses": "Nog geen bekende adressen.",
     "reconnectButton": "Nu opnieuw verbinden",
     "reconnectFailed": "Kon dit contact niet bereiken",
-    "reconnectSuccess": "Opnieuw verbonden",
     "transportConnecting": "Verbinden…",
     "transportDirect": "Direct verbonden",
     "transportHolepunch": "Verbonden (d.m.v. hole-punching)",
@@ -575,7 +546,6 @@
     "errorAutoDownload": "Auto-download mislukte.",
     "errorNoSpace": "Auto-download mislukte: er is niet genoeg vrije ruimte.",
     "transferFailed": "Bestandsoverdracht mislukte de integriteitscontrole en was verworpen",
-    "transferCancelled": "Bestandsoverdracht geannuleerd.",
     "transferRevoked": "Bestandsoverdracht is niet langer beschikbaar. Deze is mogelijk geannuleerd of ingetrokken."
   },
   "home": {
@@ -618,13 +588,10 @@
       "optOut": "Niet in de achtergrond draaien",
       "title": "Afsluiten is niet totaal beëindigen"
     },
-    "closeMenu": "Menu sluiten",
     "closeTransferConfirm": "Sluiten",
     "closeTransferKeepGoing": "Blijf overdragen in de achtergrond en sluit dan af",
     "closeTransferMessage": "Een bestandsoverdracht is nog bezig.",
     "closeTransferTitle": "Kursal afsluiten?",
-    "contactAdded": "Contact toegevoegd!",
-    "contactAvatarUpdated": "{name} heeft hun profielfoto gewijzigd",
     "contactMenu": {
       "archive": "Gesprek archiveren",
       "block": "Contact blokkeren",
@@ -644,19 +611,14 @@
       "unmute": "Meldingen inschakelen",
       "unpin": "Losmaken"
     },
-    "contactRenamed": "{oldName} heeft hun naam veranderd in {newName}",
-    "contactRenamedAndAvatar": "{oldName} heeft hun naam veranderd in {newName} en heeft hun profielfoto gewijzigd",
     "draftIndicator": "Concept",
-    "incomingError": "Kon een inkomend bericht niet verwerken",
     "lastSeenDays": "{n}d geleden gezien",
     "lastSeenHours": "{n}u geleden gezien",
     "lastSeenJustNow": "Zojuist gezien",
     "lastSeenMinutes": "{n}m geleden gezien",
     "loadingContacts": "Laden…",
     "noContacts": "Nog geen contacten",
-    "openMenu": "Menu openen",
     "openSettings": "Instellingen openen",
-    "peerIdRotated": "{name} heeft hun peer-ID veranderd.",
     "searchPlaceholder": "Zoeken",
     "settings": "Instellingen",
     "statusConnecting": "Verbinden…",
@@ -711,7 +673,6 @@
       "consentPrefix": "Door verder te gaan, gaat u akkoord met",
       "cta": "Kom op!",
       "errorPickName": "Kies eerst een naam",
-      "errorSave": "Kon uw profiel niet opslaan. U kunt het later instellen in de Instellingen.",
       "greeting": "Hoi, {name}!",
       "lead": "Dus, wie bent u?",
       "nameHint": "U kunt dit later in de Instellingen veranderen.",
@@ -738,9 +699,6 @@
     "removeConfirmMessage": "Hiermee worden alle berichten aan uw kant verwijderd.",
     "removeConfirmTitle": "{name} verwijderen?",
     "removeContact": "Contact verwijderen",
-    "successBlocked": "{name} geblokkeerd",
-    "successRemoved": "{name} verwijderd",
-    "successUnblocked": "{name} gedeblokkeerd",
     "unblockConfirmLabel": "Deblokkeren",
     "unblockConfirmMessage": "Ze zullen weer contact met u kunnen opnemen.",
     "unblockConfirmTitle": "{name} deblokkeren?",
@@ -757,8 +715,7 @@
     "explanation": "Lees deze code hardop voor aan je contactpersoon via een apart kanaal. Als de codes overeenkomen, tik dan op Bevestigen.",
     "explanationJustPaired": "Vergelijk deze code nu op beide schermen terwijl u nog samen bent. Als de codes overeenkomen, druk op Bevestigen.",
     "heading": "Beveiligingscodeverificatie",
-    "loading": "Beveiligingscode laden…",
-    "successVerified": "Contact geverifieerd!"
+    "loading": "Beveiligingscode laden…"
   },
   "settings": {
     "account": {
@@ -822,7 +779,6 @@
       "replaceConfirmTitle": "Huidige applicatiedata vervangen?",
       "save": "Opslaan",
       "sendTestButton": "Test sturen",
-      "successBackupImported": "Back-up succesvol geïmporteerd",
       "systemPermissionRow": "Systeemtoegang",
       "userIdLabel": "Gebruikers-ID"
     },
@@ -901,9 +857,6 @@
       "saveButton": "Opslaan",
       "sourceCodeButton": "Repository bekijken",
       "sourceCodeRow": "Broncode",
-      "successApiSaved": "Lokale API opgeslagen. Herstart Kursal om de wijzigingen toe te passen.",
-      "successAutoStartEnabled": "Auto-start ingeschakeld",
-      "successNewToken": "Nieuwe token gegenereerd. Kopieer hem nu.",
       "termsButton": "De voorwaarden lezen",
       "termsRow": "Gebruikersvoorwaarden",
       "toggleVisibilityAriaLabel": "Zichtbaarheid in-/uitschakelen",
@@ -1046,9 +999,7 @@
       "stateOffline": "Offline",
       "stateOnline": "Online",
       "statusLine": "{count} peers · {up}/{total} knooppunten bereikbaar",
-      "successDialed": "Verbonden",
-      "successNodeAdded": "Knooppunt toegevoegd",
-      "successPortSaved": "Poort opgeslagen; herstart vereist om toe te passen"
+      "successDialed": "Verbonden"
     },
     "noResults": "Geen instellingen komen overeen met \"{query}\"",
     "privacy": {
@@ -1200,7 +1151,6 @@
   },
   "shortcuts": {
     "bold": "Dik",
-    "close": "Sluiten",
     "code": "Regelgebonden code",
     "editLast": "Bewerk laatste bericht",
     "findInChat": "In conversatie vinden",

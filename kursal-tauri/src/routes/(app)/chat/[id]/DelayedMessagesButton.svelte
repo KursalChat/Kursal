@@ -28,8 +28,8 @@
     gap: 6px;
     padding: 6px 12px;
     border-radius: var(--radius-md);
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
     border: none;
     font-size: 12.5px;
     font-weight: 600;
@@ -40,7 +40,7 @@
   }
   @media (hover: hover) {
     .delayed-jump:hover {
-      background: var(--accent-hover);
+      background: var(--accent-solid-hover);
     }
   }
 

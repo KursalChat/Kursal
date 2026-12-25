@@ -21,6 +21,7 @@
     "openChat": "Open",
     "sentFile": "Sent a file: {filename}",
     "unknownSender": "Someone",
+    "contactAdded": "{name} is now a contact",
     "testSenderName": "Test User",
     "testBody": "This is a test message from Kursal.",
     "testOffBody": "Notifications are set to Off: real messages will not show up.",
@@ -80,8 +81,7 @@
     "link": "Insert link",
     "strike": "Strikethrough",
     "spoiler": "Spoiler",
-    "showHelp": "Show this help",
-    "close": "Close"
+    "showHelp": "Show this help"
   },
   "common": {
     "cancel": "Cancel",
@@ -94,6 +94,7 @@
     "saved": "Saved",
     "tryAgain": "Try Again",
     "savedToDevice": "Saved to device",
+    "choose": "Choose…",
     "relayBadge": "Relay",
     "relayBadgeVia": "Relay · {transport}"
   },
@@ -114,7 +115,10 @@
     "cropperHint": "Drag to reposition. Scroll or use slider to zoom.",
     "zoom": "Zoom",
     "zoomIn": "Zoom in",
-    "zoomOut": "Zoom out"
+    "zoomOut": "Zoom out",
+    "usePhoto": "Use photo",
+    "fileFilter": "Image",
+    "alt": "{name}'s avatar"
   },
   "emojiPicker": {
     "searchPlaceholder": "Search emoji…",
@@ -178,6 +182,7 @@
     "failed": "Authentication failed. Try again.",
     "reason": "Unlock Kursal",
     "enableReason": "Confirm to enable app lock",
+    "disableReason": "Confirm to turn off app lock",
     "cancelTitle": "Cancel",
     "fallbackTitle": "Use passcode",
     "androidTitle": "Unlock Kursal",
@@ -187,7 +192,7 @@
     "checking": "Checking for offline messages",
     "checkingTitle": "Fetching anything your contacts left in the offline mailbox while you were away",
     "justNow": "Offline checked just now",
-    "idleTitle": "Kursal checks the offline mailbox every 15 minutes while you're connected"
+    "idleTitle": "Kursal checks the offline mailbox every 30 minutes while you're connected"
   },
   "updateDownload": {
     "titleVersion": "Downloading {version}",
@@ -220,16 +225,16 @@
     "missedCall": "Missed call",
     "draft": "Draft",
     "whatsNew": "What's new",
-    "olderVersions": "Older versions"
+    "olderVersions": "Older versions",
+    "showDetails": "Show node details",
+    "hideDetails": "Hide node details"
   },
   "layout": {
     "appName": "Kursal",
-    "contactAdded": "Contact added!",
     "addContact": "Add contact",
     "settings": "Settings",
-    "openMenu": "Open menu",
-    "closeMenu": "Close menu",
     "openSettings": "Open settings",
+    "openAccount": "Open your account",
     "searchPlaceholder": "Search",
     "closeTransferTitle": "Close Kursal?",
     "closeTransferMessage": "A file transfer is still running.",
@@ -267,6 +272,7 @@
     },
     "loadingContacts": "Loading…",
     "noContacts": "No contacts yet",
+    "contactsLoadError": "Couldn't load your contacts.",
     "addFirstContact": "Add your first contact",
     "statusOffline": "Offline",
     "statusOnlineDirect": "Online · direct",
@@ -280,12 +286,7 @@
     "lastSeenMinutes": "Seen {n}m ago",
     "lastSeenHours": "Seen {n}h ago",
     "lastSeenDays": "Seen {n}d ago",
-    "bannerOffline": "Offline, not connected to any peer",
-    "incomingError": "Couldn't process an incoming message",
-    "peerIdRotated": "{name} rotated their peer ID.",
-    "contactRenamedAndAvatar": "{oldName} changed their name to {newName} and updated their profile picture",
-    "contactRenamed": "{oldName} changed their name to {newName}",
-    "contactAvatarUpdated": "{name} updated their profile picture"
+    "bannerOffline": "Offline, not connected to any peer"
   },
   "onboarding": {
     "skip": "Skip",
@@ -321,7 +322,7 @@
       "uploadPhoto": "Upload a photo",
       "removePhoto": "Remove photo",
       "errorPickName": "Pick a name first",
-      "errorSave": "Could not save your profile. You can set it up later in Settings.",
+      "errorSaveRetry": "Could not save your profile. Try again.",
       "saving": "Saving…",
       "cta": "Let's go",
       "consentPrefix": "By continuing, you agree to the",
@@ -368,8 +369,7 @@
       "codeUsed": "Someone used that code. Each one works once.",
       "newCodeButton": "Make a new one",
       "shareButton": "Send invite",
-      "copyLinkButton": "Copy link",
-      "unverifiedToast": "Contact added. Verify the security code when you can."
+      "copyLinkButton": "Copy link"
     },
     "otp": {
       "alreadyUsedError": "This code was already used to add a contact. Ask for a new one.",
@@ -395,12 +395,8 @@
     },
     "ltc": {
       "createButton": "Create code",
-      "created": "Long-term code created",
       "createError": "Could not create the code",
-      "regenerated": "New long-term code created",
-      "revoked": "Long-term code revoked",
       "revokeError": "Could not revoke the code",
-      "limitsSaved": "Limits updated",
       "limitsError": "Could not update the limits",
       "shareTitle": "Kursal contact code",
       "shareError": "Could not open the share menu",
@@ -457,11 +453,9 @@
       "inProgressError": "You're already connecting with this person. Try again in a moment.",
       "peerConflictError": "This code points to a device that already belongs to one of your contacts.",
       "invalidFileError": "Invalid file. Please select a valid .kursal long-term code.",
+      "noAnswerError": "Couldn't reach the owner of this code. It may still be valid: try again when they are online.",
       "selfError": "That's your own contact code, you can't add yourself.",
-      "saveCancelled": "Save canceled",
-      "exportSuccess": "Long-term code ready",
       "exportError": "Failed to export file",
-      "importSuccess": "Long-term code imported",
       "rotationError": "Could not change that setting",
       "republishError": "Could not publish to the network",
       "saveDialog": "Save long-term code",
@@ -471,6 +465,10 @@
     "nearby": {
       "wifiDisabledDescription": "Nearby Share is disabled in Settings, so mDNS over Wi-Fi is off. Only Bluetooth discovery is active, and only while this page is open.",
       "bluetoothDeniedDescription": "Bluetooth permission was denied, so only Wi-Fi discovery is active. Check system permissions to find peers over Bluetooth.",
+      "nobodyFoundMac": "Nobody found yet. The other person needs this page open too, on the same Wi-Fi. If that doesn't help, allow Kursal in System Settings under Privacy & Security, Local Network.",
+      "nobodyFoundWindows": "Nobody found yet. The other person needs this page open too, on the same Wi-Fi. If that doesn't help, allow Kursal in the Windows Firewall settings.",
+      "nobodyFoundMobile": "Nobody found yet. The other person needs this page open too, close to you and with Bluetooth on.",
+      "nobodyFoundOther": "Nobody found yet. The other person needs this page open too, on the same Wi-Fi. If that doesn't help, check that your firewall allows Kursal.",
       "yourName": "You appear as {name}",
       "startingDiscovery": "Starting discovery…",
       "found": "{count} found",
@@ -480,18 +478,15 @@
       "acceptButton": "Accept",
       "connectButton": "Connect",
       "discoveryFailed": "Failed to start nearby discovery",
-      "connectionSent": "Connection request sent",
       "connectionFailed": "Failed to connect to peer",
-      "connectionAccepted": "Connection accepted",
       "acceptFailed": "Failed to accept connection",
-      "declineFailed": "Failed to decline connection",
-      "connectionDeclined": "Connection declined"
+      "declineFailed": "Failed to decline connection"
     }
   },
   "chat": {
     "header": {
-      "openSidebar": "Open sidebar",
       "viewProfile": "View profile",
+      "viewProfileUnverified": "View profile, identity not verified",
       "verifyIdentity": "Verify identity",
       "search": "Search messages",
       "connectionInfo": "Connection info"
@@ -509,19 +504,17 @@
       "filePlaceholder": "[File]",
       "offlineGapSkipped": "A message from this contact may not have arrived",
       "dropFileOverlay": "Drop file to send",
-      "successProfileShared": "Profile shared",
-      "successProfileQueued": "Profile will share when {name} is online",
       "errorProfileShare": "Failed to share profile",
+      "errorSendMessage": "Couldn't send the message.",
       "errorDeleteMessage": "Failed to delete message",
       "deleteForEveryoneTitle": "Delete message for everyone?",
       "deleteForEveryoneMessage": "This message will be deleted for you and the recipient. This can't be undone.",
-      "deleteLocalTitle": "Delete message?",
-      "deleteLocalMessage": "This message will be deleted from this device. This can't be undone.",
       "deleteConfirm": "Delete",
       "errorReact": "Couldn't add reaction",
+      "errorPin": "Couldn't pin the message.",
+      "errorUnpin": "Couldn't unpin the message.",
       "errorContactNotFound": "Contact not found",
       "errorEditMessage": "Failed to edit message",
-      "successDeleted": "Message deleted",
       "errorCopy": "Could not copy",
       "messageNotFound": "Couldn't find that message",
       "unreadBar": "{count} unread messages",
@@ -573,7 +566,12 @@
       "markdownAria": "Markdown formatting",
       "shortcodeAriaLabel": "Emoji shortcode suggestions"
     },
+    "a11y": {
+      "newMessage": "{name}: {text}",
+      "newFile": "{name} sent {file}"
+    },
     "bubble": {
+      "renderFailed": "This message couldn't be displayed",
       "replyLabel": "Reply",
       "statusSending": "sending",
       "statusQueued": "waiting to upload",
@@ -587,11 +585,18 @@
       "failedHint": "Couldn't send. Use retry to try again",
       "receivedAtLabel": "Received {time}",
       "replyFallback": "Original message",
+      "replyUnavailable": "Message no longer available",
+      "edited": "edited",
       "emptyPreview": "(empty)",
       "showMore": "Show more",
       "showLess": "Show less",
       "fileSizeSent": "Sent",
       "fileSizeReceived": "Received",
+      "transferSpeed": "{speed}/s",
+      "transferEtaUnderMinute": "under a minute left",
+      "transferEtaMinutes": "about {n} min left",
+      "transferEtaHours": "about {n} h left",
+      "transferWaiting": "Waiting…",
       "showInFolder": "Show in folder",
       "saveToDevice": "Save to device",
       "download": "Download",
@@ -628,25 +633,15 @@
       }
     },
     "attach": {
-      "backdropAriaLabel": "Close",
       "dialogAriaLabel": "Attach a file",
       "photos": "Photos & Videos",
       "camera": "Camera",
       "files": "Files"
     },
     "actionSheet": {
-      "backdropAriaLabel": "Close",
       "dialogAriaLabel": "Message actions",
       "moreEmojiAriaLabel": "More emoji",
-      "reply": "Reply",
-      "copy": "Copy",
-      "selectText": "Select text",
-      "edit": "Edit",
-      "pin": "Pin",
-      "unpin": "Unpin",
-      "markUnread": "Mark unread",
-      "forward": "Forward",
-      "delete": "Delete"
+      "selectText": "Select text"
     },
     "pin": {
       "pinnedLabel": "Pinned",
@@ -662,13 +657,19 @@
     },
     "media": {
       "previous": "Previous",
-      "next": "Next"
+      "next": "Next",
+      "playVideo": "Play {name}",
+      "showInChat": "Show in chat"
+    },
+    "audio": {
+      "play": "Play",
+      "pause": "Pause",
+      "seek": "Playback position"
     },
     "forward": {
       "title": "Forward to…",
       "searchPlaceholder": "Search contacts",
-      "noContacts": "No contacts",
-      "success": "Forwarded to {name}"
+      "noContacts": "No contacts"
     },
     "selectText": {
       "title": "Select text",
@@ -688,6 +689,7 @@
     "fileConfirm": {
       "heading": "Send file?",
       "headingMulti": "Send {count} files?",
+      "recipient": "To {name}",
       "dialogAriaLabel": "Send file",
       "cancel": "Cancel",
       "send": "Send",
@@ -833,6 +835,7 @@
       "userIdLabel": "User ID",
       "copyUserIdAriaLabel": "Copy user ID",
       "backupCard": "Backup",
+      "backupFileFilter": "Kursal backup",
       "backupDescription": "Encrypted snapshot of your identity, contacts, messages, and settings.",
       "exportRow": "Export backup",
       "exportDescription": "Saves a password-protected .kursal file.",
@@ -866,6 +869,7 @@
       "dndScheduleAria": "Do not disturb schedule",
       "dndMuteStartAria": "Mute start time",
       "dndMuteEndAria": "Mute end time",
+      "dndMutedDuration": "{duration} muted",
       "replaceConfirmTitle": "Replace current app data?",
       "replaceConfirmMessage": "This will overwrite your current identity, contacts, and messages with the backup. This cannot be undone.",
       "replaceConfirmLabel": "Replace everything",
@@ -873,7 +877,6 @@
       "errorPasswordTooShort": "Password must be 8+ characters",
       "errorPasswordMismatch": "Passwords don't match",
       "errorExport": "Export failed.",
-      "successBackupImported": "Imported backup successfully",
       "errorEnterPassword": "Enter the backup password",
       "errorImport": "Import failed.",
       "errorPermissionDenied": "Permission denied. Enable in system settings.",
@@ -912,13 +915,28 @@
       "colorThemeCard": "Color theme",
       "colorThemeDescription": "Tinted background and accent. Classic keeps the default look.",
       "colorThemeAriaLabel": "Color theme",
+      "paletteClassic": "Classic",
+      "paletteOcean": "Ocean",
+      "paletteForest": "Forest",
+      "paletteMint": "Mint",
+      "paletteSunset": "Sunset",
+      "paletteAmber": "Amber",
+      "paletteMocha": "Mocha",
+      "paletteRose": "Rose",
+      "paletteViolet": "Violet",
+      "paletteMidnight": "Midnight",
+      "paletteSlate": "Slate",
       "messageLayoutCard": "Message layout",
       "messageLayoutDescription": "Choose how messages appear in conversations.",
       "messageLayoutAriaLabel": "Message layout",
       "messageLayoutBubble": "Bubble",
       "messageLayoutBubbleDesc": "Classic chat bubbles",
       "messageLayoutFlat": "Flat",
-      "messageLayoutFlatDesc": "Compact rows with avatars"
+      "messageLayoutFlatDesc": "Compact rows with avatars",
+      "gesturesCard": "Gestures",
+      "doubleTapRow": "Double-tap to react",
+      "doubleTapDescription": "Double-tap a message to react with your chosen emoji.",
+      "doubleTapEmojiRow": "Reaction"
     },
     "privacy": {
       "heading": "Privacy & Security",
@@ -927,6 +945,7 @@
       "peerIdLabel": "Current Peer ID",
       "copyPeerIdAriaLabel": "Copy peer ID",
       "rotateButton": "Rotate",
+      "rotationManual": "Manual",
       "autoRotationRow": "Auto-rotation",
       "autoRotationDescription": "How often your transport identity changes. Applied on next app restart.",
       "autoRotationDescriptionLtc": "How often your transport identity changes. Applied on next app restart. Your long-term code is not reachable after a rotation right now, so each change stops the copies you already shared from working.",
@@ -978,7 +997,8 @@
       "appLockBiometricRow": "Require biometric on launch",
       "appLockBiometricDescription": "Unlock Kursal with Face ID, Touch ID, or your device passcode each time it opens.",
       "appLockBiometricAriaLabel": "Require biometric on launch",
-      "errorAppLockEnable": "Could not enable app lock"
+      "errorAppLockEnable": "Could not enable app lock",
+      "errorAppLockDisable": "Could not turn off app lock"
     },
     "network": {
       "heading": "Network",
@@ -998,8 +1018,6 @@
       "nearbyShareDescription": "Allow local discovery via mDNS. Disabling this will only enable Bluetooth when on the Nearby tab.",
       "nearbyShareAriaLabel": "Nearby share",
       "errorPortInvalid": "Port must be 1-65535 or empty",
-      "successPortSaved": "Port saved, restart required to apply",
-      "successNodeAdded": "Node added",
       "importPartial": "Imported {count} of {total} node(s)",
       "nodesCard": "Nodes",
       "nodesDescription": "Bootstrap and relay nodes Kursal connects to on startup.",
@@ -1066,6 +1084,8 @@
       "refreshAriaLabel": "Refresh",
       "sharedFilesLoading": "Loading…",
       "noSharedFiles": "No shared files match.",
+      "errorLoadShared": "Couldn't load your shared files.",
+      "errorLoadUsage": "Couldn't compute disk usage.",
       "tableFile": "File",
       "tableSize": "Size",
       "tableRecipient": "Recipient",
@@ -1145,7 +1165,6 @@
       "autoStartRow": "Start with system",
       "autoStartDescription": "Launch Kursal automatically when you log in.",
       "autoStartAriaLabel": "Start with system",
-      "successAutoStartEnabled": "Auto-start enabled",
       "errorAutoStart": "Auto-start failed.",
       "backgroundRow": "Keep running in background",
       "backgroundDescription": "When you close the window, Kursal keeps running in the background so you stay reachable and receive messages. A tray icon lets you reopen or quit.",
@@ -1219,8 +1238,6 @@
       "creditPaper": "Paper",
       "creditCodingPaper": "Coding & paper",
       "creditArt": "Art",
-      "successApiSaved": "Local API saved. Restart Kursal to apply changes.",
-      "successNewToken": "New token generated. Copy it now.",
       "cliCard": "Command-line access",
       "cliDescription": "Add a kursal command to your terminal.",
       "cliRow": "Terminal command",
@@ -1228,8 +1245,6 @@
       "cliInstalled": "Linked at {path}.",
       "installCliButton": "Install",
       "uninstallCliButton": "Uninstall",
-      "successCliInstalled": "Terminal command installed.",
-      "successCliUninstalled": "Terminal command removed.",
       "errorCli": "Could not update the terminal command.",
       "errorCopyFailed": "Copy failed."
     }
@@ -1244,11 +1259,10 @@
     "blockContact": "Block Contact",
     "unblockContact": "Unblock Contact",
     "removeContact": "Remove Contact",
-    "successBlocked": "{name} blocked",
-    "successUnblocked": "{name} unblocked",
     "errorBlock": "Failed to block contact",
     "errorUnblock": "Failed to unblock contact",
-    "successRemoved": "{name} removed",
+    "errorMute": "Failed to mute contact",
+    "errorUnmute": "Failed to unmute contact",
     "errorRemove": "Failed to remove contact",
     "blockConfirmTitle": "Block {name}?",
     "blockConfirmMessage": "They won't be able to contact you or send you messages.",
@@ -1258,7 +1272,19 @@
     "unblockConfirmLabel": "Unblock",
     "removeConfirmTitle": "Remove {name}?",
     "removeConfirmMessage": "This will delete all messages on your side.",
-    "removeConfirmLabel": "Remove"
+    "removeConfirmLabel": "Remove",
+    "quick": {
+      "call": "Call",
+      "search": "Search",
+      "connection": "Connection"
+    },
+    "shared": {
+      "title": "Shared media and files",
+      "media": "Media",
+      "files": "Files",
+      "noMedia": "No photos or videos yet",
+      "noFiles": "No files yet"
+    }
   },
   "securityCode": {
     "heading": "Security Code Verification",
@@ -1268,8 +1294,7 @@
     "copyButton": "Copy Code",
     "closeButton": "Close",
     "confirmButton": "Confirm, codes match",
-    "doLaterButton": "Do this later",
-    "successVerified": "Contact verified!"
+    "doLaterButton": "Do this later"
   },
   "connectionInfo": {
     "heading": "Connection",
@@ -1282,7 +1307,6 @@
     "noAddresses": "No addresses known yet.",
     "copyAriaLabel": "Copy address",
     "reconnectButton": "Reconnect now",
-    "reconnectSuccess": "Reconnected",
     "reconnectFailed": "Could not reach this contact",
     "closeButton": "Close"
   },
@@ -1291,6 +1315,14 @@
     "close": "Close",
     "qrAlt": "QR code",
     "qrUnavailable": "Couldn't render QR code"
+  },
+  "shareTarget": {
+    "title": "Send to",
+    "searchPlaceholder": "Search contacts…",
+    "manyFiles": "{count} files",
+    "oneFile": "1 file",
+    "emptyContacts": "Add a contact first, then share again.",
+    "noContacts": "No contacts match."
   },
   "tips": {
     "dismiss": "Got it",

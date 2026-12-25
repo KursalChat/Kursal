@@ -27,6 +27,17 @@ async fn stamp_last_seen(handle: &AppHandle, contact_id_hex: &str) {
     let _ = kursal_core::storage::set_contact_last_seen(db, contact_id_hex, now_ms);
 }
 
+fn with_reply_preview(handle: &AppHandle, resp: &mut MessageResponse) {
+    use kursal_core::api::state::AppState;
+    use tauri::Manager;
+
+    if resp.reply_to.is_none() {
+        return;
+    }
+    let state = handle.state::<AppState>();
+    kursal_core::api::cmd_wrapper::attach_reply_previews(state.db(), std::slice::from_mut(resp));
+}
+
 fn emitter<S: serde::Serialize + Clone>(
     handle: &AppHandle,
     api_handle: &broadcast::Sender<CoreEventEmitter>,
@@ -71,6 +82,7 @@ pub async fn handle_core_event(
         } => {
             let mut resp = MessageResponse::from(message);
             resp.via_offline = via_offline;
+            with_reply_preview(handle, &mut resp);
 
             if !resp.via_offline {
                 stamp_last_seen(handle, &resp.contact_id).await;
@@ -80,7 +92,8 @@ pub async fn handle_core_event(
         }
 
         AppEvent::MessageSent { message } => {
-            let resp = MessageResponse::from(message);
+            let mut resp = MessageResponse::from(message);
+            with_reply_preview(handle, &mut resp);
             emitter(handle, api_handle, "message_sent", resp);
         }
 
@@ -401,6 +414,7 @@ pub async fn handle_core_event(
             contact_id,
             transfer_id,
             save_path,
+            dimensions,
         } => {
             emitter(
                 handle,
@@ -410,6 +424,8 @@ pub async fn handle_core_event(
                     "contactId": hex::encode(contact_id.0),
                     "transferId": hex::encode(transfer_id.0),
                     "savePath": save_path,
+                    "width": dimensions.map(|(width, _)| width),
+                    "height": dimensions.map(|(_, height)| height),
                 }),
             );
         }

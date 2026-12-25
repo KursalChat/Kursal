@@ -82,6 +82,8 @@ export const sendTypingIndicator = (
 export const flushOffline = (contactId: string): Promise<void> =>
   invoke('flush_offline', { contactId });
 
+export const syncOfflineNow = (): Promise<void> => invoke('sync_offline_now');
+
 export const sendReadReceipts = (contactId: string, messageIds: string[]): Promise<void> =>
   invoke('send_read_receipts', { contactId, messageIds });
 
@@ -103,6 +105,15 @@ export const getMessagesAfter = async (
   limit = 50
 ): Promise<MessageResponse[]> => {
   const msgs = await invoke<MessageResponse[]>('get_messages_after', { contactId, after, limit });
+  return msgs.map(hydrateTimestamps);
+};
+
+export const getFileMessages = async (
+  contactId: string,
+  limit = 60,
+  before: string | null = null
+): Promise<MessageResponse[]> => {
+  const msgs = await invoke<MessageResponse[]>('get_file_messages', { contactId, limit, before });
   return msgs.map(hydrateTimestamps);
 };
 

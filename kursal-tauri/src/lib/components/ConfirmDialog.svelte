@@ -1,13 +1,12 @@
 <script lang="ts">
   import { AlertTriangle, Check, Copy, ExternalLink, Info, ShieldAlert } from '@lucide/svelte';
-  import { fade } from 'svelte/transition';
   import { confirmState } from '#lib/state/confirm.svelte.js';
-  import { trapFocus } from '#lib/utils/focusTrap.js';
   import { copyText } from '#lib/utils/clipboard.js';
   import { flash } from '#lib/utils/flash.svelte.js';
   import { t } from '#lib/i18n/index.js';
-  import { dragBackdrop } from '#lib/utils/dragBackdrop.js';
   import Button from './Button.svelte';
+  import Sheet from './Sheet.svelte';
+  import Checkbox from './settings/Checkbox.svelte';
 
   let holdProgress = $state(1); // 0..1, starts at 0 if holdMs set, else 1 (unlocked)
   let holdRaf = 0;
@@ -22,14 +21,14 @@
   const dismissible = $derived(confirmState.options?.dismissible ?? true);
 
   function onKey(e: KeyboardEvent) {
-    if (!confirmState.open) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      if (dismissible) confirmState.cancel();
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (!locked) confirmState.confirm();
-    }
+    if (!confirmState.open || e.key !== 'Enter') return;
+    const focused = document.activeElement;
+    const inDialog = !!focused?.closest('[aria-labelledby="confirm-title"]');
+    // A focused button answers Enter itself. A held key, or one typed elsewhere as
+    // the dialog opened, was never meant as an answer.
+    if (inDialog && !e.repeat && focused?.matches('button')) return;
+    e.preventDefault();
+    if (inDialog && !e.repeat && !locked) confirmState.confirm();
   }
 
   $effect(() => {
@@ -61,23 +60,15 @@
 </script>
 
 {#if confirmState.open && confirmState.options}
-  {@const o = confirmState.options}
-  {@const tone = o.tone ?? 'default'}
-  <div
-    class="backdrop"
-    role="presentation"
-    out:fade={{ duration: 150 }}
-    use:dragBackdrop={() => dismissible && confirmState.cancel()}
-  ></div>
-  <div
-    class="dialog"
-    class:wide={!!o.code}
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="confirm-title"
-    tabindex="-1"
-    out:fade={{ duration: 140 }}
-    use:trapFocus
+  {const o = $derived(confirmState.options)}
+  {const tone = $derived(o.tone ?? 'default')}
+  <Sheet
+    labelledBy="confirm-title"
+    onClose={() => confirmState.cancel()}
+    {dismissible}
+    width={o.code ? 560 : 420}
+    padding="0"
+    gap="0"
   >
     <div class="head" data-tone={tone}>
       <div class="icon-wrap" data-tone={tone}>
@@ -133,11 +124,10 @@
         </button>
       {/if}
       {#if o.checkbox}
-        <label class="checkbox">
-          <input
-            type="checkbox"
+        <label class="check-row">
+          <Checkbox
             checked={confirmState.checkboxChecked}
-            onchange={(e) => confirmState.setChecked((e.currentTarget as HTMLInputElement).checked)}
+            onchange={(v) => confirmState.setChecked(v)}
           />
           <span>{o.checkbox.label}</span>
         </label>
@@ -146,10 +136,10 @@
     <div class="foot">
       {#if !o.hideCancel}
         <Button variant="secondary" onclick={() => confirmState.cancel()}>
-          {o.cancelLabel ?? 'Cancel'}
+          {o.cancelLabel ?? t('common.cancel')}
         </Button>
       {/if}
-      <div class:has-preferred={!!o.preferredAction} class="foot-actions">
+      <div class={['foot-actions', { 'has-preferred': o.preferredAction }]}>
         {#if o.preferredAction}
           <Button variant="primary" onclick={o.preferredAction.onClick}>
             {o.preferredAction.label}
@@ -164,49 +154,27 @@
             onclick={() => confirmState.confirm()}
             aria-busy={locked}
           >
-            <span class="hold-fill" style="transform: scaleX({holdProgress});" aria-hidden="true"
+            <span
+              class="hold-fill"
+              style="transform: scaleX({holdProgress});"
+              aria-hidden="true"
             ></span>
-            <span class="hold-label">{o.confirmLabel ?? 'Confirm'}</span>
+            <span class="hold-label">{o.confirmLabel ?? t('common.confirm')}</span>
           </button>
         {:else}
           <Button
             variant={o.preferredAction ? 'secondary' : tone === 'danger' ? 'danger' : 'primary'}
             onclick={() => confirmState.confirm()}
           >
-            {o.confirmLabel ?? 'Confirm'}
+            {o.confirmLabel ?? t('common.confirm')}
           </Button>
         {/if}
       </div>
     </div>
-  </div>
+  </Sheet>
 {/if}
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 1000;
-    animation: fadein 150ms ease;
-  }
-  .dialog {
-    position: fixed;
-    top: var(--safe-center-y);
-    left: var(--safe-center-x);
-    transform: translate(-50%, -50%);
-    width: calc(var(--safe-w) - 32px);
-    max-width: 420px;
-    max-height: calc(var(--safe-h) - 32px);
-    display: flex;
-    flex-direction: column;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
-    z-index: 1001;
-    overflow: hidden;
-    animation: pop 180ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
-  }
   .head {
     display: flex;
     align-items: flex-start;
@@ -266,9 +234,6 @@
     overflow-wrap: anywhere;
     max-height: 7.75em;
     overflow-y: auto;
-  }
-  .dialog.wide {
-    max-width: 560px;
   }
   .sections {
     display: flex;
@@ -365,7 +330,7 @@
     }
   }
 
-  .checkbox {
+  .check-row {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -375,15 +340,8 @@
     cursor: pointer;
     user-select: none;
   }
-  .checkbox span {
+  .check-row span {
     overflow-wrap: anywhere;
-  }
-  .checkbox input {
-    accent-color: var(--accent-solid);
-    width: 15px;
-    height: 15px;
-    flex-shrink: 0;
-    cursor: pointer;
   }
   .foot {
     display: flex;
@@ -403,24 +361,6 @@
     flex-direction: column;
     align-items: stretch;
   }
-  @keyframes fadein {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  @keyframes pop {
-    from {
-      opacity: 0;
-      transform: translate(-50%, -46%) scale(0.96);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, -50%) scale(1);
-    }
-  }
 
   .hold-btn {
     position: relative;
@@ -432,7 +372,7 @@
     font-weight: 600;
     border: 1px solid transparent;
     background: var(--accent-solid);
-    color: #fff;
+    color: var(--on-accent);
     cursor: pointer;
     isolation: isolate;
     transition: opacity var(--transition);
@@ -448,7 +388,7 @@
   }
   @media (hover: hover) {
     .hold-btn:not(:disabled):hover {
-      background: color-mix(in srgb, var(--accent-solid), white 10%);
+      background: var(--accent-solid-hover);
     }
     .hold-btn[data-tone='danger']:not(:disabled):hover {
       background: var(--danger-hover);

@@ -127,6 +127,7 @@ pub enum AppEvent {
         contact_id: UserId,
         transfer_id: MessageId,
         save_path: String,
+        dimensions: Option<(u32, u32)>,
     },
     FileTransferFailed {
         contact_id: UserId,

@@ -70,8 +70,7 @@
           aria-valuenow={test.audioLevel}
         >
           <span
-            class="meter-fill"
-            class:playing={test.audioStatus === 'playing'}
+            class={['meter-fill', { playing: test.audioStatus === 'playing' }]}
             style:transform="scaleX({test.audioLevel})"
           ></span>
         </div>
@@ -116,9 +115,10 @@
 
   {#if test.cameraActive}
     <div class="preview-wrap">
-      <canvas class="preview" class:mirrored bind:this={canvas}></canvas>
+      <canvas class={['preview', { mirrored }]} bind:this={canvas}></canvas>
       {#if test.cameras.length > 1}
         <Select
+          ariaLabel={t('settings.calls.testCameraRow')}
           value={test.cameraId ?? ''}
           options={cameraOptions}
           onchange={(id) => void test.selectCamera(id)}
@@ -166,7 +166,7 @@
     max-width: 100%;
     max-height: 280px;
     border-radius: var(--radius-md);
-    background: #000;
+    background: var(--media-bg);
   }
   .mirrored {
     transform: scaleX(-1);

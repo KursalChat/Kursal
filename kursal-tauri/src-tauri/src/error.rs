@@ -44,6 +44,7 @@ impl From<KursalError> for CommandError {
             KursalError::KeyMismatch => "key mismatch",
             KursalError::InsufficientSpace { .. } => "insufficient_space",
             KursalError::UnstrippableImage => "unstrippable_image",
+            KursalError::FileOfferNotFound => "file_offer_not_found",
         };
         Self::new(code, e.to_string())
     }

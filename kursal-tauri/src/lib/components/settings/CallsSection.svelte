@@ -115,13 +115,20 @@
 
 <SettingCard title={t('settings.calls.qualityCard')}>
   <SettingRow title={t('settings.calls.qualityRow')} description={t('settings.calls.qualityHint')}>
-    <Select value={rate} options={rateOptions} onchange={handleRateChange} minWidth="180px" />
+    <Select
+      ariaLabel={t('settings.calls.qualityRow')}
+      value={rate}
+      options={rateOptions}
+      onchange={handleRateChange}
+      minWidth="180px"
+    />
   </SettingRow>
   <SettingRow
     title={t('settings.calls.videoQualityRow')}
     description={t('settings.calls.videoQualityHint')}
   >
     <Select
+      ariaLabel={t('settings.calls.videoQualityRow')}
       value={videoQuality}
       options={videoQualityOptions}
       onchange={handleVideoQualityChange}
@@ -136,6 +143,7 @@
 >
   <SettingRow title={t('settings.calls.microphoneRow')}>
     <Select
+      ariaLabel={t('settings.calls.microphoneRow')}
       value={devices?.selectedInput ?? DEFAULT}
       options={inputOptions}
       onchange={(v) => handleDeviceChange('input', v)}
@@ -144,6 +152,7 @@
   </SettingRow>
   <SettingRow title={t('settings.calls.speakerRow')}>
     <Select
+      ariaLabel={t('settings.calls.speakerRow')}
       value={devices?.selectedOutput ?? DEFAULT}
       options={outputOptions}
       onchange={(v) => handleDeviceChange('output', v)}

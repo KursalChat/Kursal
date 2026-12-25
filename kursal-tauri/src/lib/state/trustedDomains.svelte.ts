@@ -1,6 +1,11 @@
-import { readStringSet, writeStringSet } from '#lib/utils/storage.js';
+import { browser } from '$app/env';
+import { getUiState, setUiState } from '#lib/api/settings.js';
+import { log } from '#lib/utils/log.js';
+import { readStringSet, removeRaw } from '#lib/utils/storage.js';
+import { parseIds } from './createIdSetState.svelte';
 
-const STORAGE_KEY = 'kursal:trustedDomains';
+const DB_KEY = 'trusted_domains';
+const LEGACY_KEY = 'kursal:trustedDomains';
 
 const BUILTIN_TRUSTED = new Set<string>(['kursal.chat']);
 
@@ -12,7 +17,30 @@ function normalize(host: string): string {
 }
 
 function createTrustedDomainsState() {
-  let domains = $state<string[]>([...readStringSet(STORAGE_KEY)].sort());
+  let domains = $state<string[]>([]);
+
+  async function init() {
+    if (!browser) return;
+    const legacy = readStringSet(LEGACY_KEY);
+    try {
+      const fromDb = parseIds(await getUiState(DB_KEY));
+      domains = [...new Set([...fromDb, ...legacy, ...domains])].sort();
+      // The list used to sit in localStorage, unencrypted.
+      if (legacy.size > 0) await persist();
+      removeRaw(LEGACY_KEY);
+    } catch (e) {
+      log.error('Failed to load trusted domains:', e);
+    }
+  }
+
+  async function persist() {
+    await setUiState(DB_KEY, domains.length > 0 ? JSON.stringify(domains) : '');
+  }
+
+  function commit(next: string[]) {
+    domains = next;
+    void persist().catch((e) => log.error('Failed to save trusted domains:', e));
+  }
 
   function isTrusted(host: string): boolean {
     const h = normalize(host);
@@ -24,25 +52,21 @@ function createTrustedDomainsState() {
   function trust(host: string) {
     const h = normalize(host);
     if (!h || BUILTIN_TRUSTED.has(h) || domains.includes(h)) return;
-    const next = [...domains, h].sort();
-    domains = next;
-    writeStringSet(STORAGE_KEY, new Set(next));
+    commit([...domains, h].sort());
   }
 
   function untrust(host: string) {
     const h = normalize(host);
     if (!domains.includes(h)) return;
-    const next = domains.filter((d) => d !== h);
-    domains = next;
-    writeStringSet(STORAGE_KEY, new Set(next));
+    commit(domains.filter((d) => d !== h));
   }
 
   function clear() {
-    domains = [];
-    writeStringSet(STORAGE_KEY, new Set());
+    commit([]);
   }
 
   return {
+    init,
     get domains() {
       return domains;
     },

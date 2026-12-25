@@ -2,10 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { formatClock, formatClockFromSeconds, formatHHMM, relativeDuration } from './duration';
 
 describe('clock formatting', () => {
-  it('pads seconds and lets minutes run past 59', () => {
+  it('pads seconds', () => {
     expect(formatClockFromSeconds(5)).toBe('0:05');
     expect(formatClockFromSeconds(65)).toBe('1:05');
-    expect(formatClockFromSeconds(3661)).toBe('61:01');
+  });
+
+  it('adds hours from the first full hour', () => {
+    expect(formatClockFromSeconds(3599)).toBe('59:59');
+    expect(formatClockFromSeconds(3600)).toBe('1:00:00');
+    expect(formatClockFromSeconds(4533)).toBe('1:15:33');
   });
 
   it('floors negatives to zero', () => {

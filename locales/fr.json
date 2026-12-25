@@ -24,7 +24,6 @@
       "scanCta": "Scanner leur code",
       "shareButton": "Envoyer une invitation",
       "theirCodeTitle": "Leur code",
-      "unverifiedToast": "Contact ajouté. Vérifiez le code de sécurité dès que vous pouvez.",
       "yourCodeTitle": "Votre code"
     },
     "ltc": {
@@ -55,12 +54,9 @@
       },
       "createButton": "Créer un code",
       "createError": "Impossible de créer le code",
-      "created": "Code longue durée créé",
       "expiredError": "Ce code a expiré. Demandez à votre contact d'en générer un nouveau.",
       "exportError": "Échec de l'export",
-      "exportSuccess": "Code longue durée prêt",
       "fileFilter": "Fichier de données Kursal",
-      "importSuccess": "Code longue durée importé",
       "inProgressError": "Vous êtes déjà en train de vous connecter avec cette personne. Réessayez dans un instant.",
       "invalidFileError": "Fichier invalide. Sélectionnez un fichier .kursal valide.",
       "invalidFileType": "Type de fichier invalide. Sélectionnez un fichier .kursal.",
@@ -80,21 +76,17 @@
         "usesUnlimited": "Illimité"
       },
       "limitsError": "Impossible de mettre à jour les limites",
-      "limitsSaved": "Limites mises à jour",
       "peerConflictError": "Ce code pointe vers un appareil qui appartient déjà à l'un de vos contacts.",
       "pickerUnavailable": "Sélecteur de fichiers indisponible",
       "regenerateConfirmButton": "Remplacer",
       "regenerateConfirmMessage": "Toutes les copies du fichier actuel cessent immédiatement de fonctionner. Les personnes qui en détiennent une ne pourront plus vous joindre.",
       "regenerateConfirmTitle": "Remplacer ce code ?",
-      "regenerated": "Nouveau code longue durée créé",
       "republishError": "Impossible de publier sur le réseau",
       "revokeConfirmButton": "Révoquer",
       "revokeConfirmMessage": "Toutes les copies du fichier cessent immédiatement de fonctionner. Vous pouvez créer un nouveau code quand vous voulez.",
       "revokeConfirmTitle": "Révoquer ce code ?",
       "revokeError": "Impossible de révoquer le code",
-      "revoked": "Code longue durée révoqué",
       "rotationError": "Impossible de modifier ce réglage",
-      "saveCancelled": "Enregistrement annulé",
       "saveDialog": "Enregistrer le code longue durée",
       "selfError": "C'est votre propre code de contact, vous ne pouvez pas vous ajouter.",
       "shareError": "Impossible d'ouvrir le menu de partage",
@@ -109,10 +101,7 @@
       "acceptFailed": "Échec de l'acceptation",
       "bluetoothDeniedDescription": "La permission Bluetooth a été refusée, donc seule la découverte via Wi-Fi est active. Vérifiez les permissions système pour trouver des pairs via Bluetooth.",
       "connectButton": "Connecter",
-      "connectionAccepted": "Connexion acceptée",
-      "connectionDeclined": "Connexion refusée",
       "connectionFailed": "Échec de la connexion",
-      "connectionSent": "Demande envoyée",
       "declineButton": "Refuser",
       "declineFailed": "Impossible de refuser la connexion",
       "discoveryFailed": "Échec du démarrage de la découverte",
@@ -205,21 +194,11 @@
   },
   "chat": {
     "actionSheet": {
-      "backdropAriaLabel": "Fermer",
-      "copy": "Copier",
-      "delete": "Supprimer",
       "dialogAriaLabel": "Actions du message",
-      "edit": "Modifier",
-      "forward": "Transférer",
-      "markUnread": "Marquer non lu",
       "moreEmojiAriaLabel": "Plus d'emojis",
-      "pin": "Épingler",
-      "reply": "Répondre",
-      "selectText": "Sélectionner du texte",
-      "unpin": "Désépingler"
+      "selectText": "Sélectionner du texte"
     },
     "attach": {
-      "backdropAriaLabel": "Fermer",
       "camera": "Caméra",
       "dialogAriaLabel": "Ajouter un fichier",
       "files": "Fichiers",
@@ -366,8 +345,6 @@
       "errorDeleteMessage": "Échec de la suppression",
       "deleteForEveryoneTitle": "Supprimer le message pour tout le monde ?",
       "deleteForEveryoneMessage": "Ce message sera supprimé pour vous et votre destinataire. Cette action est irréversible.",
-      "deleteLocalTitle": "Supprimer le message ?",
-      "deleteLocalMessage": "Ce message sera supprimé de cet appareil. Cette action est irréversible.",
       "deleteConfirm": "Supprimer",
       "errorDownloadAll": "Impossible de télécharger {count} image(s).",
       "errorEditMessage": "Échec de la modification",
@@ -389,9 +366,6 @@
       "sayHi": "Saluer {name}",
       "shareBanner": "Partager votre profil avec {name} ?",
       "shareBannerButton": "Partager",
-      "successDeleted": "Message supprimé",
-      "successProfileQueued": "Le profil sera partagé lorsque {name} sera en ligne",
-      "successProfileShared": "Profil partagé",
       "tooLongConfirm": "Envoyer en fichier",
       "tooLongMessage": "Le message fait {length} caractères et la limite est à {max}. Envoyer en tant que fichier ?",
       "tooLongTitle": "Message trop long",
@@ -424,12 +398,10 @@
     "forward": {
       "noContacts": "Aucun contact",
       "searchPlaceholder": "Rechercher les contacts",
-      "success": "Transférer à {name}",
       "title": "Transférer à…"
     },
     "header": {
       "connectionInfo": "Information de la connexion",
-      "openSidebar": "Ouvrir la barre latérale",
       "search": "Rechercher les messages",
       "verifyIdentity": "Vérifier l'identité",
       "viewProfile": "Voir le profil"
@@ -532,7 +504,6 @@
     "noAddresses": "Aucune adresse connue.",
     "reconnectButton": "Se reconnecter",
     "reconnectFailed": "Impossible de se connecter à ce contact",
-    "reconnectSuccess": "Reconnecté",
     "transportConnecting": "Connexion…",
     "transportDirect": "Connecté directement",
     "transportHolepunch": "Connecté (hole-punched)",
@@ -575,7 +546,6 @@
     "errorAutoDownload": "Échec du téléchargement automatique.",
     "errorNoSpace": "Échec du téléchargement automatique : espace libre insuffisant.",
     "transferFailed": "Le transfert de fichier a échoué au contrôle d'intégrité et a été rejeté",
-    "transferCancelled": "Le transfert de fichier a été annulé.",
     "transferRevoked": "Le transfert de fichier n'est plus disponible. Il a peut-être été annulé ou révoqué."
   },
   "home": {
@@ -618,13 +588,10 @@
       "optOut": "Ne pas tourner en arrière-plan",
       "title": "Fermer n'est pas quitter"
     },
-    "closeMenu": "Fermer le menu",
     "closeTransferConfirm": "Fermer",
     "closeTransferKeepGoing": "Continuer de transférer en arrière-plan, puis quitter",
     "closeTransferMessage": "Un transfert de fichier est en cours.",
     "closeTransferTitle": "Fermer Kursal ?",
-    "contactAdded": "Contact ajouté !",
-    "contactAvatarUpdated": "{name} a changé sa photo de profil",
     "contactMenu": {
       "archive": "Archiver la discussion",
       "block": "Bloquer le contact",
@@ -644,19 +611,14 @@
       "unmute": "Réactiver les notifications",
       "unpin": "Désépingler"
     },
-    "contactRenamed": "{oldName} a changé son nom à {newName}",
-    "contactRenamedAndAvatar": "{oldName} a changé son nom à {newName} et a mis à jour sa photo de profil",
     "draftIndicator": "Brouillon",
-    "incomingError": "Impossible de traiter un message entrant",
     "lastSeenDays": "Vu il y a {n} jours",
     "lastSeenHours": "Vu il y a {n}h",
     "lastSeenJustNow": "En ligne récemment",
     "lastSeenMinutes": "Vu il y a {n} min",
     "loadingContacts": "Chargement…",
     "noContacts": "Aucun contact",
-    "openMenu": "Ouvrir le menu",
     "openSettings": "Ouvrir les réglages",
-    "peerIdRotated": "{name} a changé son identifiant de pair.",
     "searchPlaceholder": "Rechercher des contacts",
     "settings": "Réglages",
     "statusConnecting": "Connexion…",
@@ -711,7 +673,6 @@
       "consentPrefix": "En continuant, tu acceptes les",
       "cta": "C'est parti",
       "errorPickName": "Choisis d'abord un nom",
-      "errorSave": "Impossible d'enregistrer ton profil. Tu pourras le configurer plus tard dans les Réglages.",
       "greeting": "Salut, {name} !",
       "lead": "Alors, qui es-tu ?",
       "nameHint": "Tu pourras le changer plus tard dans les Réglages.",
@@ -738,9 +699,6 @@
     "removeConfirmMessage": "Tous vos messages avec ce contact seront supprimés.",
     "removeConfirmTitle": "Supprimer {name} ?",
     "removeContact": "Supprimer le contact",
-    "successBlocked": "{name} bloqué",
-    "successRemoved": "{name} supprimé",
-    "successUnblocked": "{name} débloqué",
     "unblockConfirmLabel": "Débloquer",
     "unblockConfirmMessage": "Ils pourront à nouveau vous contacter.",
     "unblockConfirmTitle": "Débloquer {name} ?",
@@ -757,8 +715,7 @@
     "explanation": "Lisez ce code à voix haute avec votre contact via un canal séparé. Si les codes correspondent, appuyez sur Confirmer.",
     "explanationJustPaired": "Comparez ce code pendant que vous êtes à proximité. Si les codes correspondent, appuyez sur Confirmer.",
     "heading": "Vérification du code de sécurité",
-    "loading": "Chargement du code de sécurité…",
-    "successVerified": "Contact vérifié !"
+    "loading": "Chargement du code de sécurité…"
   },
   "settings": {
     "account": {
@@ -822,7 +779,6 @@
       "replaceConfirmTitle": "Remplacer les données actuelles ?",
       "save": "Enregistrer",
       "sendTestButton": "Envoyer un test",
-      "successBackupImported": "Sauvegarde importée avec succès",
       "systemPermissionRow": "Permission système",
       "userIdLabel": "ID utilisateur"
     },
@@ -901,9 +857,6 @@
       "saveButton": "Enregistrer",
       "sourceCodeButton": "Voir le dépôt",
       "sourceCodeRow": "Code source",
-      "successApiSaved": "API locale enregistrée. Redémarrez Kursal pour appliquer.",
-      "successAutoStartEnabled": "Démarrage automatique activé",
-      "successNewToken": "Nouveau jeton généré. Copiez-le maintenant.",
       "termsButton": "Lire les conditions",
       "termsRow": "Conditions d'utilisation",
       "toggleVisibilityAriaLabel": "Basculer la visibilité",
@@ -1046,9 +999,7 @@
       "stateOffline": "Hors ligne",
       "stateOnline": "En ligne",
       "statusLine": "{count} pairs · {up}/{total} nœuds atteignables",
-      "successDialed": "Connecté",
-      "successNodeAdded": "Nœud ajouté",
-      "successPortSaved": "Port enregistré — un redémarrage peut être requis"
+      "successDialed": "Connecté"
     },
     "noResults": "Aucun paramètre correspondant à \"{query}\"",
     "privacy": {
@@ -1200,7 +1151,6 @@
   },
   "shortcuts": {
     "bold": "Gras",
-    "close": "Fermer",
     "code": "Code",
     "editLast": "Modifier le dernier message",
     "findInChat": "Chercher dans la conversation",

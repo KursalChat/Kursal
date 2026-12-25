@@ -77,14 +77,14 @@
     padding: 9px 16px;
     border-radius: var(--radius-md);
     background: var(--accent-solid);
-    color: #fff;
+    color: var(--on-accent);
     font-size: var(--text-sm);
     font-weight: 600;
     transition: background var(--transition);
   }
   @media (hover: hover) {
     .back-btn:hover {
-      background: var(--accent-hover);
+      background: var(--accent-solid-hover);
     }
   }
 </style>

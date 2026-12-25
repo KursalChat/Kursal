@@ -3,6 +3,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 function createAppFocusState() {
   let nativeFocused = $state(true);
   let visible = $state(true);
+  // The lock screen covers an app that still has the window's focus.
+  let locked = $state(false);
 
   function syncVisible() {
     visible = document.visibilityState === 'visible';
@@ -35,7 +37,13 @@ function createAppFocusState() {
 
   return {
     get focused() {
-      return nativeFocused && visible;
+      return nativeFocused && visible && !locked;
+    },
+    get locked() {
+      return locked;
+    },
+    setLocked: (value: boolean) => {
+      locked = value;
     },
     init,
   };

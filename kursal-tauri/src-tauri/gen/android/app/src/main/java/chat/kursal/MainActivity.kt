@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.ActionMode
+import android.view.Menu
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -21,6 +23,7 @@ class MainActivity : TauriActivity() {
   private val perms = PermsBridge()
   private val background = BackgroundBridge()
   private val calls = CallsBridge()
+  private val format = FormatBridge()
   private var webView: WebView? = null
 
   private class PermRequest(val token: String, val permissions: Array<String>)
@@ -104,6 +107,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(perms, "__kursalPerms")
     webView.addJavascriptInterface(background, "__kursalBackground")
     webView.addJavascriptInterface(calls, "__kursalCalls")
+    webView.addJavascriptInterface(format, "__kursalFormat")
 
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
       val barInsets = windowInsets.getInsets(
@@ -125,6 +129,47 @@ class MainActivity : TauriActivity() {
       windowInsets
     }
     ViewCompat.requestApplyInsets(webView)
+  }
+
+  override fun onActionModeStarted(mode: ActionMode) {
+    super.onActionModeStarted(mode)
+    val labels = format.labels ?: return
+    if (mode.type != ActionMode.TYPE_FLOATING) return
+    FORMAT_ACTIONS.forEachIndexed { i, action ->
+      mode.menu
+        .add(FORMAT_GROUP, Menu.NONE, Menu.CATEGORY_SECONDARY + i, labels[i])
+        .setOnMenuItemClickListener {
+          webView?.evaluateJavascript(
+            "window.__kursalOnFormat && window.__kursalOnFormat('$action')",
+            null,
+          )
+          true
+        }
+    }
+    mode.invalidateContentRect()
+  }
+
+  class FormatBridge {
+    @Volatile
+    var labels: List<String>? = null
+      private set
+
+    @JavascriptInterface
+    fun enable(
+      bold: String,
+      italic: String,
+      strike: String,
+      code: String,
+      spoiler: String,
+      link: String,
+    ) {
+      labels = listOf(bold, italic, strike, code, spoiler, link)
+    }
+
+    @JavascriptInterface
+    fun disable() {
+      labels = null
+    }
   }
 
   inner class BarsBridge {
@@ -231,6 +276,11 @@ class MainActivity : TauriActivity() {
         BackgroundPrefs.Strings(title, text, channelName, channelDescription),
       )
     }
+
+    @JavascriptInterface
+    fun moveToBack() {
+      runOnUiThread { moveTaskToBack(true) }
+    }
   }
 
   inner class CallsBridge {
@@ -249,5 +299,10 @@ class MainActivity : TauriActivity() {
         ongoingDescription,
       )
     }
+  }
+
+  private companion object {
+    const val FORMAT_GROUP = 0x6b72
+    val FORMAT_ACTIONS = listOf("bold", "italic", "strike", "code", "spoiler", "link")
   }
 }

@@ -27,7 +27,7 @@
     <span class="usage-row-title">{title}</span>
     <span class="usage-row-total mono">{formatBytes(total)}</span>
   </div>
-  <div class="bar" class:bar-empty={segments.length === 0}>
+  <div class={['bar', { 'bar-empty': segments.length === 0 }]}>
     {#each segments as s (s.id)}
       <div
         class="bar-seg"

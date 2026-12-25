@@ -262,6 +262,10 @@ core_cmd!(
 );
 #[rustfmt::skip]
 core_cmd!(
+    get_file_messages(contact_id: String, limit: usize, before: Option<String>) -> Vec<MessageResponse>
+);
+#[rustfmt::skip]
+core_cmd!(
     get_messages_around(contact_id: String, message_id: String, limit: usize) -> Vec<MessageResponse>
 );
 core_cmd!(search_messages(contact_id: String, query: String, limit: usize) -> Vec<MessageResponse>);
@@ -349,6 +353,11 @@ pub async fn discard_pending_share(id: String) -> Result<()> {
 core_cmd!(accept_file_offer(contact_id: String, offer_id: String, save_path: String) -> ());
 core_cmd!(cancel_file_transfer(contact_id: String, offer_id: String) -> ());
 core_cmd!(flush_offline(contact_id: String) -> ());
+
+#[tauri::command]
+pub fn sync_offline_now() {
+    kursal_core::network::request_offline_sync();
+}
 
 // OUTSIDE cmd_wrapper / SETTINGS
 

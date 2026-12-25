@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { X } from '@lucide/svelte';
-  import { fade } from 'svelte/transition';
-  import { trapFocus } from '#lib/utils/focusTrap.js';
   import { t } from '#lib/i18n/index.js';
   import { OS } from '#lib/api/window.js';
-  import { dragBackdrop } from '#lib/utils/dragBackdrop.js';
+  import Sheet from './Sheet.svelte';
+  import SheetHeader from './SheetHeader.svelte';
 
   let { open = $bindable(false), onClose }: { open?: boolean; onClose: () => void } = $props();
 
@@ -50,39 +48,19 @@
       ],
     },
   ]);
-
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    }
-  }
 </script>
 
 {#if open}
-  <div
-    class="sh-backdrop"
-    role="presentation"
-    out:fade={{ duration: 120 }}
-    use:dragBackdrop={onClose}
-  ></div>
-  <div
-    class="sh-panel"
-    role="dialog"
-    aria-modal="true"
-    aria-label={t('shortcuts.title')}
-    tabindex="-1"
-    out:fade={{ duration: 120 }}
-    onkeydown={onKeydown}
-    use:trapFocus
+  <Sheet
+    title={t('shortcuts.title')}
+    {onClose}
+    width={540}
+    maxHeight="min(80vh, 100%)"
+    padding="0"
+    gap="0"
+    z={2000}
   >
-    <div class="sh-head">
-      <h3>{t('shortcuts.title')}</h3>
-      <button class="sh-close" onclick={onClose} aria-label={t('shortcuts.close')}>
-        <X size={16} />
-      </button>
-    </div>
+    <SheetHeader title={t('shortcuts.title')} divider {onClose} />
     <div class="sh-body">
       {#each sections as sec (sec.title)}
         <div class="sh-sec">
@@ -100,75 +78,10 @@
         </div>
       {/each}
     </div>
-  </div>
+  </Sheet>
 {/if}
 
 <style>
-  .sh-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.5);
-    z-index: 2000;
-    animation: sh-fade 120ms ease;
-  }
-  .sh-panel {
-    position: fixed;
-    top: var(--safe-center-y);
-    left: var(--safe-center-x);
-    transform: translate(-50%, -50%);
-    width: min(540px, calc(var(--safe-w) - 32px));
-    max-height: min(80vh, calc(var(--safe-h) - 32px));
-    display: flex;
-    flex-direction: column;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
-    z-index: 2001;
-    overflow: hidden;
-    animation: sh-pop 160ms cubic-bezier(0.2, 0.9, 0.3, 1.1);
-  }
-  @keyframes sh-fade {
-    from {
-      opacity: 0;
-    }
-  }
-  @keyframes sh-pop {
-    from {
-      opacity: 0;
-      transform: translate(-50%, -48%) scale(0.97);
-    }
-  }
-  .sh-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 18px 12px;
-    border-bottom: 1px solid var(--border-light);
-    flex-shrink: 0;
-  }
-  .sh-head h3 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--text-primary);
-  }
-  .sh-close {
-    width: 30px;
-    height: 30px;
-    border-radius: var(--radius-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-muted);
-    transition: all var(--transition);
-  }
-  @media (hover: hover) {
-    .sh-close:hover {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-    }
-  }
   .sh-body {
     overflow-y: auto;
     padding: 8px 18px 18px;

@@ -27,6 +27,20 @@ export interface ContactTerminatedPayload {
   terminated: boolean;
 }
 
+export interface FileDetails {
+  filename: string;
+  sizeBytes: number;
+  autodownloadPath?: string | null;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface ReplyPreview {
+  direction: 'sent' | 'received';
+  content: string;
+  fileDetails?: FileDetails | null;
+}
+
 export interface MessageResponse {
   id: string; // hex of MessageId bytes
   contactId: string; // hex of UserId bytes
@@ -50,14 +64,11 @@ export interface MessageResponse {
   timestamp: number; // sent time (derived from MessageId), ms after hydration
   receivedTimestamp: number; // local receive time, ms after hydration
   replyTo: string | null; // hex of MessageId bytes
+  replyPreview?: ReplyPreview | null;
   reactions?: { emoji: string; userId: string }[];
   edited?: boolean;
   pinned?: boolean;
-  fileDetails?: {
-    filename: string;
-    sizeBytes: number;
-    autodownloadPath?: string | null;
-  } | null;
+  fileDetails?: FileDetails | null;
   callDetails?: {
     outcome: string;
     durationMs: number;
@@ -208,6 +219,8 @@ export interface FileReceivedPayload {
   contactId: string;
   transferId: string;
   savePath: string;
+  width: number | null;
+  height: number | null;
 }
 
 export interface FileTransferFailedPayload {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { onEvent } from '#lib/api/events.js';
   import { Check, Copy, KeyRound, Link2, Share2 } from '@lucide/svelte';
   import { copyText } from '#lib/utils/clipboard.js';
   import { renderQrDataUrl } from '#lib/utils/qr.js';
@@ -149,13 +149,13 @@
   onMount(() => {
     if (expiresAt) startCountdown(expiresAt);
 
-    const unlisten = listen('otp_consumed', () => {
+    const unlisten = onEvent('otp_consumed', () => {
       if (codeStatus === 'ready') dropCode('used');
     });
 
     return () => {
       stopCountdown();
-      void unlisten.then((off) => off());
+      unlisten();
     };
   });
 </script>

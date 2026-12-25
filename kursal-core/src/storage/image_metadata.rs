@@ -13,6 +13,15 @@ const JPEG_APP15: u8 = 0xef;
 const JPEG_SOS: u8 = 0xda;
 const JPEG_EOI: u8 = 0xd9;
 const JPEG_ICC_TAG: &[u8; 12] = b"ICC_PROFILE\0";
+const JPEG_SOF_MARKERS: [u8; 13] = [
+    0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+];
+const DIMENSION_EXT: [&str; 8] = ["jpg", "jpeg", "png", "gif", "webp", "mp4", "mov", "m4v"];
+
+const EXIF_HEADER: &[u8; 6] = b"Exif\0\0";
+const EXIF_ORIENTATION_TAG: u16 = 0x0112;
+const EXIF_SHORT: u16 = 3;
+const EXIF_FIRST_TRANSPOSED: u16 = 5;
 
 const PNG_KEPT_CHUNKS: [&[u8; 4]; 20] = [
     b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"cHRM", b"gAMA", b"iCCP", b"sBIT", b"sRGB",
@@ -173,6 +182,65 @@ fn jpeg_segment_dropped(src: &mut Source, marker: u8, offset: u64, seg_len: u64)
     Ok(&tag != JPEG_ICC_TAG)
 }
 
+fn exif_orientation(body: &[u8]) -> Option<u16> {
+    let tiff = body.strip_prefix(EXIF_HEADER)?;
+    let big_endian = match tiff.get(..2)? {
+        b"MM" => true,
+        b"II" => false,
+        _ => return None,
+    };
+    let u16_at = |at: usize| -> Option<u16> {
+        let b: [u8; 2] = tiff.get(at..at + 2)?.try_into().ok()?;
+        Some(if big_endian {
+            u16::from_be_bytes(b)
+        } else {
+            u16::from_le_bytes(b)
+        })
+    };
+    let u32_at = |at: usize| -> Option<u32> {
+        let b: [u8; 4] = tiff.get(at..at + 4)?.try_into().ok()?;
+        Some(if big_endian {
+            u32::from_be_bytes(b)
+        } else {
+            u32::from_le_bytes(b)
+        })
+    };
+
+    let ifd = usize::try_from(u32_at(4)?)
+        .ok()
+        .filter(|ifd| *ifd < tiff.len())?;
+    for n in 0..usize::from(u16_at(ifd)?) {
+        let entry = ifd + 2 + n * 12;
+        if u16_at(entry)? != EXIF_ORIENTATION_TAG {
+            continue;
+        }
+        if u16_at(entry + 2)? != EXIF_SHORT {
+            return None;
+        }
+        return u16_at(entry + 8).filter(|o| (2..=8).contains(o));
+    }
+    None
+}
+
+fn jpeg_orientation(src: &mut Source, offset: u64, seg_len: u64) -> Result<Option<u16>> {
+    let size = usize::try_from(seg_len - 2).map_err(|_| KursalError::UnstrippableImage)?;
+    let mut body = vec![0u8; size];
+    src.read_at(offset + 4, &mut body)?;
+    Ok(exif_orientation(&body))
+}
+
+fn jpeg_orientation_segment(orientation: u16) -> Vec<u8> {
+    let mut out = vec![0xff, JPEG_APP1, 0x00, 0x22];
+    out.extend_from_slice(EXIF_HEADER);
+    out.extend_from_slice(b"MM\0\x2a\0\0\0\x08\0\x01");
+    out.extend_from_slice(&EXIF_ORIENTATION_TAG.to_be_bytes());
+    out.extend_from_slice(&EXIF_SHORT.to_be_bytes());
+    out.extend_from_slice(&1u32.to_be_bytes());
+    out.extend_from_slice(&orientation.to_be_bytes());
+    out.extend_from_slice(&[0; 6]);
+    out
+}
+
 fn jpeg_scan_end(src: &mut Source, start: u64) -> Result<u64> {
     let len = src.len;
     let mut buf = vec![0u8; COPY_BUF];
@@ -209,6 +277,7 @@ fn plan_jpeg(src: &mut Source) -> Result<StripPlan> {
     let len = src.len;
     let mut pieces = vec![Piece::Copy { offset: 0, len: 2 }];
     let mut changed = false;
+    let mut orientation_kept = false;
     let mut i: u64 = 2;
 
     while i + 1 < len {
@@ -260,6 +329,13 @@ fn plan_jpeg(src: &mut Source) -> Result<StripPlan> {
 
         if jpeg_segment_dropped(src, marker, i, seg_len)? {
             changed = true;
+            if marker == JPEG_APP1
+                && !orientation_kept
+                && let Some(orientation) = jpeg_orientation(src, i, seg_len)?
+            {
+                pieces.push(Piece::Literal(jpeg_orientation_segment(orientation)));
+                orientation_kept = true;
+            }
         } else {
             pieces.push(Piece::Copy {
                 offset: i,
@@ -799,4 +875,163 @@ pub fn write_stripped(src: &Path, dst: &Path, plan: &StripPlan) -> Result<()> {
         let _ = std::fs::remove_file(dst);
     }
     result
+}
+
+pub fn has_dimension_ext(filename: &str) -> bool {
+    Path::new(filename)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|ext| DIMENSION_EXT.contains(&ext.as_str()))
+}
+
+pub fn media_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let mut src = Source::open(path).ok()?;
+    if src.len < HEADER_PROBE as u64 {
+        return None;
+    }
+
+    let mut header = [0u8; HEADER_PROBE];
+    src.read_at(0, &mut header).ok()?;
+
+    let (width, height) = if header.starts_with(b"GIF87a") || header.starts_with(b"GIF89a") {
+        (
+            u32::from(u16::from_le_bytes([header[6], header[7]])),
+            u32::from(u16::from_le_bytes([header[8], header[9]])),
+        )
+    } else {
+        match detect_image_format(&header) {
+            ImageFormat::Jpeg => jpeg_dimensions(&mut src)?,
+            ImageFormat::Png => png_dimensions(&mut src)?,
+            ImageFormat::Webp => webp_dimensions(&mut src)?,
+            ImageFormat::Isobmff => video_dimensions(&mut src)?,
+            _ => return None,
+        }
+    };
+
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+fn video_dimensions(src: &mut Source) -> Option<(u32, u32)> {
+    let len = src.len;
+    let moov = find_box(src, 0, len, b"moov").ok()??;
+    let mut offset = moov.body;
+
+    while let Some(trak) = read_box(src, offset, moov.end).ok()? {
+        if trak.end <= offset {
+            return None;
+        }
+        offset = trak.end;
+        if &trak.kind == b"trak" && track_handler(src, &trak) == Some(*b"vide") {
+            let tkhd = find_box(src, trak.body, trak.end, b"tkhd").ok()??;
+            return tkhd_dimensions(src, &tkhd);
+        }
+    }
+
+    None
+}
+
+fn track_handler(src: &mut Source, trak: &BoxSpan) -> Option<[u8; 4]> {
+    let mdia = find_box(src, trak.body, trak.end, b"mdia").ok()??;
+    let hdlr = find_box(src, mdia.body, mdia.end, b"hdlr").ok()??;
+    let mut kind = [0u8; 4];
+    src.read_at(hdlr.body + 8, &mut kind).ok()?;
+    Some(kind)
+}
+
+fn tkhd_dimensions(src: &mut Source, tkhd: &BoxSpan) -> Option<(u32, u32)> {
+    let mut version = [0u8; 1];
+    src.read_at(tkhd.body, &mut version).ok()?;
+    let fields = tkhd.body + if version[0] == 1 { 36 } else { 24 };
+    let matrix = fields + 16;
+    if matrix + 44 > tkhd.end {
+        return None;
+    }
+
+    let width = src.u32_be_at(matrix + 36).ok()? >> 16;
+    let height = src.u32_be_at(matrix + 40).ok()? >> 16;
+    let quarter_turn = src.u32_be_at(matrix).ok()? == 0 && src.u32_be_at(matrix + 16).ok()? == 0;
+    Some(if quarter_turn {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
+fn jpeg_dimensions(src: &mut Source) -> Option<(u32, u32)> {
+    let mut i: u64 = 2;
+    let mut orientation = None;
+
+    while i + 3 < src.len {
+        let mut header = [0u8; 2];
+        src.read_at(i, &mut header).ok()?;
+        if header[0] != 0xff {
+            return None;
+        }
+
+        let marker = header[1];
+        if marker == 0xff {
+            i += 1;
+            continue;
+        }
+        if marker == 0x01 || (0xd0..=0xd8).contains(&marker) {
+            i += 2;
+            continue;
+        }
+        if marker == JPEG_SOS || marker == JPEG_EOI {
+            return None;
+        }
+        if JPEG_SOF_MARKERS.contains(&marker) {
+            let height = u32::from(src.u16_be_at(i + 5).ok()?);
+            let width = u32::from(src.u16_be_at(i + 7).ok()?);
+            return Some(if orientation.is_some_and(|o| o >= EXIF_FIRST_TRANSPOSED) {
+                (height, width)
+            } else {
+                (width, height)
+            });
+        }
+
+        let seg_len = u64::from(src.u16_be_at(i + 2).ok()?);
+        if seg_len < 2 {
+            return None;
+        }
+        if marker == JPEG_APP1 && orientation.is_none() {
+            orientation = jpeg_orientation(src, i, seg_len).ok().flatten();
+        }
+        i += 2 + seg_len;
+    }
+
+    None
+}
+
+fn png_dimensions(src: &mut Source) -> Option<(u32, u32)> {
+    let mut kind = [0u8; 4];
+    src.read_at(12, &mut kind).ok()?;
+    if &kind != b"IHDR" {
+        return None;
+    }
+    Some((src.u32_be_at(16).ok()?, src.u32_be_at(20).ok()?))
+}
+
+fn webp_dimensions(src: &mut Source) -> Option<(u32, u32)> {
+    let mut fourcc = [0u8; 4];
+    src.read_at(12, &mut fourcc).ok()?;
+    let mut body = [0u8; 10];
+    src.read_at(20, &mut body).ok()?;
+
+    match &fourcc {
+        b"VP8X" => Some((
+            u32::from_le_bytes([body[4], body[5], body[6], 0]) + 1,
+            u32::from_le_bytes([body[7], body[8], body[9], 0]) + 1,
+        )),
+        b"VP8 " => Some((
+            u32::from(u16::from_le_bytes([body[6], body[7]]) & 0x3fff),
+            u32::from(u16::from_le_bytes([body[8], body[9]]) & 0x3fff),
+        )),
+        b"VP8L" => {
+            let bits = u32::from_le_bytes([body[1], body[2], body[3], body[4]]);
+            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+        }
+        _ => None,
+    }
 }

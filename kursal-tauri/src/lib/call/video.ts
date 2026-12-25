@@ -1,4 +1,5 @@
 const HEADER_BYTES = 10;
+const MAX_FAILURES = 3;
 
 export function videoSupported(): boolean {
   return typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
@@ -47,6 +48,7 @@ export class VideoReceiver {
   private decoder: VideoDecoder | null = null;
   private awaitingKey = true;
   private decodedFrames = 0;
+  private failuresInARow = 0;
   private rotation = 0;
   onFrame: ((frame: VideoFrame, rotation: number) => void) | null = null;
   onNeedsKeyframe: (() => void) | null = null;
@@ -54,29 +56,36 @@ export class VideoReceiver {
 
   configure(codec: string, width: number, height: number): void {
     this.close();
-    this.awaitingKey = true;
-    this.decodedFrames = 0;
-    this.decoder = new VideoDecoder({
-      output: (frame) => {
-        this.decodedFrames++;
-        if (this.onFrame) this.onFrame(frame, this.rotation);
-        else frame.close();
-      },
-      error: () => {
-        if (this.decodedFrames === 0) {
-          this.onFatal?.();
-          return;
-        }
-        this.awaitingKey = true;
-        this.onNeedsKeyframe?.();
-      },
-    });
-    this.decoder.configure({
+    this.open({
       codec,
       codedWidth: width,
       codedHeight: height,
       optimizeForLatency: true,
     });
+  }
+
+  private open(config: VideoDecoderConfig): void {
+    const decoder = new VideoDecoder({
+      output: (frame) => {
+        this.decodedFrames++;
+        this.failuresInARow = 0;
+        if (this.onFrame) this.onFrame(frame, this.rotation);
+        else frame.close();
+      },
+      // The browser closes a decoder that fails, so going on takes a new one.
+      error: () => {
+        if (this.decoder !== decoder) return;
+        if (this.decodedFrames === 0 || ++this.failuresInARow > MAX_FAILURES) {
+          this.onFatal?.();
+          return;
+        }
+        this.awaitingKey = true;
+        this.open(config);
+        this.onNeedsKeyframe?.();
+      },
+    });
+    this.decoder = decoder;
+    decoder.configure(config);
   }
 
   push(bytes: ArrayBuffer): void {
@@ -104,5 +113,6 @@ export class VideoReceiver {
     this.decoder = null;
     this.awaitingKey = true;
     this.decodedFrames = 0;
+    this.failuresInARow = 0;
   }
 }

@@ -13,13 +13,17 @@
   } from '@lucide/svelte';
   import { pathExists } from '#lib/api/fs.js';
   import { isMobile } from '#lib/api/window.js';
-  import { notifyError } from '#lib/utils/errors.js';
+  import { messageErrors } from '#lib/state/messageErrors.svelte.js';
   import { formatFileSize } from '#lib/utils/bytes.js';
   import { midTruncate } from '#lib/utils/text.js';
   import Spinner from '#lib/components/Spinner.svelte';
+  import AudioPlayer from './AudioPlayer.svelte';
   import { t } from '#lib/i18n/index.js';
-  import { mediaKindFromFilename, isTextFilename, mediaUrl } from './chat-utils';
+  import VideoThumb from './VideoThumb.svelte';
+  import TransferRateLabel from './TransferRateLabel.svelte';
+  import { mediaKindFromFilename, isTextFilename, mediaUrl, fitMediaBox } from './chat-utils';
   import type { MessageResponse } from '#lib/types.js';
+  import type { TransferRate } from '#lib/utils/transferRate.js';
 
   let {
     msg,
@@ -28,11 +32,13 @@
     transferPercent,
     transferInProgress,
     transferDone,
+    transferRate = null,
     onAcceptFile,
     onCancelFile,
     onSaveToDevice,
     onOpenMedia,
     onMediaResize,
+    fullBleed = $bindable(false),
   }: {
     msg: MessageResponse;
     mediaVersion: number;
@@ -40,11 +46,13 @@
     transferPercent: number;
     transferInProgress: boolean;
     transferDone: boolean;
+    transferRate?: TransferRate | null;
     onAcceptFile: () => void;
     onCancelFile: () => void;
     onSaveToDevice: () => void;
     onOpenMedia: (path: string, kind: 'image' | 'video', filename: string) => void;
     onMediaResize: () => void;
+    fullBleed?: boolean;
   } = $props();
 
   const RING_CIRCUMFERENCE = 94.25;
@@ -55,6 +63,7 @@
 
   let mediaLoaded = $state(false);
   let pathMissing = $state(false);
+  let mediaFailed = $state(false);
   let textPreview = $state<string | null>(null);
   let textExpandedId = $state<string | null>(null);
 
@@ -69,46 +78,50 @@
       : null
   );
   const mediaKind = $derived(
-    autoPath && msg.fileDetails ? mediaKindFromFilename(msg.fileDetails.filename) : 'other'
+    autoPath && msg.fileDetails && !mediaFailed
+      ? mediaKindFromFilename(msg.fileDetails.filename)
+      : 'other'
   );
   const mediaSrc = $derived(autoPath ? mediaUrl(autoPath, mediaVersion) : null);
+  const bleed = $derived(!!mediaSrc && (mediaKind === 'image' || mediaKind === 'video'));
+
+  $effect.pre(() => {
+    fullBleed = bleed;
+  });
 
   async function revealLocalFile(path: string) {
     try {
       await revealItemInDir(path);
     } catch (e) {
-      notifyError(e, 'chat.bubble.errorRevealFile');
+      messageErrors.fail(msg, e, 'chat.bubble.errorRevealFile');
     }
   }
 
-  let lastMediaVersion = $state<number | undefined>(undefined);
+  let lastMediaKey: string | undefined;
   $effect(() => {
-    if (mediaVersion === lastMediaVersion) return;
-    lastMediaVersion = mediaVersion;
+    const key = `${mediaVersion}:${msg.fileDetails?.autodownloadPath ?? ''}`;
+    if (key === lastMediaKey) return;
+    lastMediaKey = key;
     mediaLoaded = false;
+    mediaFailed = false;
+    pathMissing = false;
   });
 
-  $effect(() => {
-    const path = msg.fileDetails?.autodownloadPath ?? null;
-    // Re-runs when the transfer completes: the first check can land before the
-    // destination file is created.
-    void mediaVersion;
-    if (!path || !localFileReady) {
-      pathMissing = false;
-      return;
-    }
-    let cancelled = false;
+  // The core only hands out paths that exist, so disk is checked again only on a
+  // load error: a deleted file falls back to the offer card, an undecodable one to the file row.
+  function onMediaError() {
+    const path = autoPath;
+    if (!path) return;
     pathExists(path)
       .then((ok) => {
-        if (!cancelled) pathMissing = !ok;
+        if (autoPath !== path) return;
+        if (ok) mediaFailed = true;
+        else pathMissing = true;
       })
-      .catch(() => {
-        if (!cancelled) pathMissing = false;
-      });
-    return () => {
-      cancelled = true;
-    };
-  });
+      .catch(() => (mediaFailed = true));
+  }
+
+  const mediaBox = $derived(fitMediaBox(msg.fileDetails?.width, msg.fileDetails?.height));
 
   // Text attachments show their contents inline, clamped like a long message.
   $effect(() => {
@@ -147,32 +160,40 @@
       onclick={() => msg.fileDetails && onOpenMedia(autoPath, 'image', msg.fileDetails.filename)}
     >
       <img
-        class="media-img"
-        class:loaded={mediaLoaded}
+        class={['media-img', { loaded: mediaLoaded, sized: mediaBox }]}
+        style:width={mediaBox ? `${mediaBox.width}px` : null}
+        style:aspect-ratio={mediaBox?.ratio}
         src={mediaSrc}
         alt={msg.fileDetails.filename}
         loading="lazy"
+        decoding="async"
         onload={() => {
           mediaLoaded = true;
           onMediaResize();
         }}
-        onerror={() => (mediaLoaded = true)}
+        onerror={onMediaError}
       />
     </button>
   {:else if autoPath && mediaSrc && mediaKind === 'video'}
-    <!-- svelte-ignore a11y_media_has_caption -->
-    <video
-      class="media-video"
+    <VideoThumb
       src={mediaSrc}
-      controls
-      preload="metadata"
-      onloadedmetadata={onMediaResize}
-      ondblclick={() => msg.fileDetails && onOpenMedia(autoPath, 'video', msg.fileDetails.filename)}
-    ></video>
+      width={msg.fileDetails.width}
+      height={msg.fileDetails.height}
+      filename={msg.fileDetails.filename}
+      onopen={() => msg.fileDetails && onOpenMedia(autoPath, 'video', msg.fileDetails.filename)}
+      onready={onMediaResize}
+      onerror={onMediaError}
+    />
   {:else if autoPath && mediaSrc && mediaKind === 'audio'}
-    <audio class="media-audio" src={mediaSrc} controls preload="metadata"></audio>
+    <AudioPlayer
+      id={msg.id}
+      src={mediaSrc}
+      name={msg.fileDetails?.filename ?? ''}
+      sent={msg.direction === 'sent'}
+      onerror={onMediaError}
+    />
   {:else if textPreview !== null}
-    <div class="text-preview" class:folded={textPreviewLong && !textExpanded}>
+    <div class={['text-preview', { folded: textPreviewLong && !textExpanded }]}>
       <pre>{textPreview}</pre>
     </div>
     {#if textPreviewLong}
@@ -192,51 +213,99 @@
     {/if}
   {/if}
 
-  <div
-    class="file-bubble"
-    class:sent={msg.direction === 'sent'}
-    class:embedded={!!autoPath && (mediaKind !== 'other' || textPreview !== null)}
-  >
-    <div class="file-icon"><FileText size={22} /></div>
-    <div class="file-info">
-      <span class="file-name" title={msg.fileDetails.filename}>
-        {midTruncate(msg.fileDetails.filename, 30)}
-      </span>
-      <span class="file-size">
-        {formatFileSize(msg.fileDetails.sizeBytes) ||
-          (msg.direction === 'sent'
-            ? t('chat.bubble.fileSizeSent')
-            : t('chat.bubble.fileSizeReceived'))}
-      </span>
-    </div>
-    {#if msg.direction === 'received'}
-      {#if autoPath}
-        <!-- Downloads land in app storage: desktop can jump to them
+  {#if !bleed || transferInProgress}
+    <div
+      class={[
+        'file-bubble',
+        {
+          sent: msg.direction === 'sent',
+          embedded: autoPath && (mediaKind !== 'other' || textPreview !== null),
+          bleed,
+        },
+      ]}
+    >
+      <div class="file-icon"><FileText size={22} /></div>
+      <div class="file-info">
+        <span class="file-name" title={msg.fileDetails.filename}>
+          {midTruncate(msg.fileDetails.filename, 30)}
+        </span>
+        <span class="file-size">
+          {#if transferRate?.shown}
+            <TransferRateLabel rate={transferRate} />
+          {:else}
+            {formatFileSize(msg.fileDetails.sizeBytes) ||
+              (msg.direction === 'sent'
+                ? t('chat.bubble.fileSizeSent')
+                : t('chat.bubble.fileSizeReceived'))}
+          {/if}
+        </span>
+      </div>
+      {#if msg.direction === 'received'}
+        {#if autoPath}
+          <!-- Downloads land in app storage: desktop can jump to them
              in the file manager, mobile can only copy them out. -->
-        {#if isMobile}
+          {#if isMobile}
+            <button
+              class="file-dl-btn ghost"
+              title={t('chat.bubble.saveToDevice')}
+              aria-label={t('chat.bubble.saveToDevice')}
+              onclick={onSaveToDevice}
+            >
+              <Share size={16} />
+            </button>
+          {:else}
+            <button
+              class="file-dl-btn ghost"
+              title={t('chat.bubble.showInFolder')}
+              aria-label={t('chat.bubble.showInFolder')}
+              onclick={() => revealLocalFile(autoPath)}
+            >
+              <FolderOpen size={16} />
+            </button>
+          {/if}
+        {:else if fileOfferState === 'accepted' && transferDone}
+          <span class="file-done" title={t('chat.bubble.complete')}>
+            <Check size={18} />
+          </span>
+        {:else if transferInProgress || fileOfferState === 'accepted'}
+          <span class="file-progress-ring" aria-label="{transferPercent}%">
+            <svg viewBox="0 0 36 36" width="36" height="36">
+              <circle cx="18" cy="18" r="15" class="ring-track" />
+              <circle
+                cx="18"
+                cy="18"
+                r="15"
+                class="ring-fill"
+                stroke-dasharray="{(transferPercent / 100) *
+                RING_CIRCUMFERENCE} {RING_CIRCUMFERENCE}"
+              />
+            </svg>
+            <span class="ring-pct">{transferPercent}%</span>
+          </span>
           <button
             class="file-dl-btn ghost"
-            title={t('chat.bubble.saveToDevice')}
-            aria-label={t('chat.bubble.saveToDevice')}
-            onclick={onSaveToDevice}
+            title={t('chat.bubble.cancel')}
+            aria-label={t('chat.bubble.cancel')}
+            onclick={onCancelFile}
           >
-            <Share size={16} />
+            <X size={16} />
           </button>
         {:else}
           <button
-            class="file-dl-btn ghost"
-            title={t('chat.bubble.showInFolder')}
-            aria-label={t('chat.bubble.showInFolder')}
-            onclick={() => revealLocalFile(autoPath)}
+            class="file-dl-btn"
+            title={t('chat.bubble.download')}
+            aria-label={t('chat.bubble.downloadAriaLabel')}
+            disabled={fileOfferState === 'accepting'}
+            onclick={onAcceptFile}
           >
-            <FolderOpen size={16} />
+            {#if fileOfferState === 'accepting'}
+              <Spinner size={14} color="#fff" />
+            {:else}
+              <Download size={16} />
+            {/if}
           </button>
         {/if}
-      {:else if fileOfferState === 'accepted' && transferDone}
-        <span class="file-done" title={t('chat.bubble.complete')}>
-          <Check size={18} />
-        </span>
-      {:else if transferInProgress || fileOfferState === 'accepted'}
+      {:else if transferInProgress}
         <span class="file-progress-ring" aria-label="{transferPercent}%">
           <svg viewBox="0 0 36 36" width="36" height="36">
             <circle cx="18" cy="18" r="15" class="ring-track" />
@@ -244,7 +313,7 @@
               cx="18"
               cy="18"
               r="15"
-              class="ring-fill"
+              class="ring-fill on-sent"
               stroke-dasharray="{(transferPercent / 100) * RING_CIRCUMFERENCE} {RING_CIRCUMFERENCE}"
             />
           </svg>
@@ -258,45 +327,9 @@
         >
           <X size={16} />
         </button>
-      {:else}
-        <button
-          class="file-dl-btn"
-          title={t('chat.bubble.download')}
-          aria-label={t('chat.bubble.downloadAriaLabel')}
-          disabled={fileOfferState === 'accepting'}
-          onclick={onAcceptFile}
-        >
-          {#if fileOfferState === 'accepting'}
-            <Spinner size={14} color="#fff" />
-          {:else}
-            <Download size={16} />
-          {/if}
-        </button>
       {/if}
-    {:else if transferInProgress}
-      <span class="file-progress-ring" aria-label="{transferPercent}%">
-        <svg viewBox="0 0 36 36" width="36" height="36">
-          <circle cx="18" cy="18" r="15" class="ring-track" />
-          <circle
-            cx="18"
-            cy="18"
-            r="15"
-            class="ring-fill on-sent"
-            stroke-dasharray="{(transferPercent / 100) * RING_CIRCUMFERENCE} {RING_CIRCUMFERENCE}"
-          />
-        </svg>
-        <span class="ring-pct">{transferPercent}%</span>
-      </span>
-      <button
-        class="file-dl-btn ghost"
-        title={t('chat.bubble.cancel')}
-        aria-label={t('chat.bubble.cancel')}
-        onclick={onCancelFile}
-      >
-        <X size={16} />
-      </button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -375,6 +408,11 @@
     animation: media-skeleton 1.3s linear infinite;
     transition: opacity 0.22s ease;
   }
+  .media-img.sized {
+    max-width: 100%;
+    min-height: 0;
+    min-width: 0;
+  }
   .media-img.loaded {
     opacity: 1;
     min-height: 0;
@@ -390,41 +428,28 @@
       background-position: -200% 0;
     }
   }
-  .media-video {
-    display: block;
-    max-width: 320px;
-    max-height: 360px;
-    width: 100%;
-    border-radius: var(--radius-sm);
-    background: #000;
-  }
-  .media-audio {
-    display: block;
-    width: 280px;
-    max-width: 100%;
-  }
   .file-bubble {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 6px 8px 6px 4px;
+    padding: 4px 6px 4px 2px;
     min-width: 240px;
     max-width: 340px;
-    border-left: 3px solid var(--text-muted);
-    padding-left: 10px;
-    border-radius: 2px;
   }
   .file-bubble.embedded {
     margin-top: 8px;
     min-width: 0;
     padding-top: 8px;
     border-top: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 0;
     padding-left: 4px;
-    border-left: 0;
   }
   .file-bubble.embedded:not(.sent) {
     border-top-color: var(--border-light);
+  }
+  .file-bubble.bleed {
+    margin-top: 0;
+    padding: 6px 8px 6px 10px;
+    border-top: 0;
   }
   .file-icon {
     width: 40px;
@@ -438,7 +463,7 @@
   }
   .file-bubble.sent .file-icon {
     background: rgba(255, 255, 255, 0.18);
-    color: #fff;
+    color: var(--on-accent);
   }
   .file-info {
     flex: 1;
@@ -459,13 +484,16 @@
     font-size: var(--text-2xs);
     opacity: 0.72;
     font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .file-dl-btn {
     width: 36px;
     height: 36px;
     border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -479,11 +507,11 @@
   }
   .file-bubble.sent .file-dl-btn.ghost {
     background: rgba(255, 255, 255, 0.18);
-    color: #fff;
+    color: var(--on-accent);
   }
   @media (hover: hover) {
     .file-dl-btn:hover:not(:disabled) {
-      background: var(--accent-hover);
+      background: var(--accent-solid-hover);
       transform: scale(1.05);
     }
     .file-dl-btn.ghost:hover:not(:disabled) {
@@ -538,7 +566,7 @@
   }
   .file-progress-ring .ring-fill.on-sent,
   .file-bubble.sent .file-progress-ring .ring-fill {
-    stroke: #fff;
+    stroke: var(--on-accent);
   }
   .ring-pct {
     position: absolute;
@@ -552,6 +580,6 @@
     font-variant-numeric: tabular-nums;
   }
   .file-bubble.sent .ring-pct {
-    color: #fff;
+    color: var(--on-accent);
   }
 </style>

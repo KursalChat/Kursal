@@ -1,97 +1,40 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import {
-    Send,
-    X,
-    Paperclip,
-    Smile,
-    Bold,
-    Italic,
-    Strikethrough,
-    Code,
-    EyeOff,
-    Link,
-  } from '@lucide/svelte';
+  import { Send, X, Paperclip, Smile } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
   import Spinner from '#lib/components/Spinner.svelte';
   import EmojiPicker from '#lib/components/EmojiPicker.svelte';
   import ShortcodeAutocomplete from './ShortcodeAutocomplete.svelte';
-  import {
-    loadEmojiIndex,
-    searchEmojis,
-    applyTone,
-    getTone,
-    type EmojiIndex,
-  } from '#lib/emoji/index.js';
-  import { readInsets } from '#lib/utils/android-insets.js';
-  import { getCaretCoords } from '#lib/utils/caret.js';
-  import { highlightFence } from '#lib/utils/highlight.js';
-  import { clamp } from '#lib/utils/geometry.js';
-  import {
-    computeWrap,
-    computeCode,
-    computeLink,
-    computeIndent,
-    fenceRanges,
-    openFenceAt,
-    applyTextEdit,
-    type TextEdit,
-  } from '#lib/utils/markdown-edit.js';
+  import FormatBar from './FormatBar.svelte';
+  import { computeIndent, openFenceAt } from '#lib/utils/markdown-edit.js';
+  import { isImeKey } from '#lib/utils/ime.js';
+  import { viewport } from '#lib/state/viewport.svelte.js';
+  import { onKeyboardOverlap } from '#lib/utils/viewport.js';
+  import { getChatContext } from './chatContext.svelte';
+  import { MAX_MESSAGE_LENGTH } from './chat-utils';
+  import { ComposerFormat } from './composerFormat.svelte';
+  import { Shortcodes } from './composerShortcodes.svelte';
+  import { FenceMirror } from './composerMirror.svelte';
   import type { ContactResponse } from '#lib/types.js';
 
-  interface Props {
-    contact: ContactResponse;
-    terminated: boolean;
-    inputText: string;
-    sending: boolean;
-    isCoarsePointer: boolean;
-    replyingPreview: string;
-    editingPreview: string;
-    replyActive: boolean;
-    editActive: boolean;
-    onSend: () => void;
-    onAttach: () => void;
-    onInput: () => void;
-    onCancelReply: () => void;
-    onCancelEdit: () => void;
-    onEditLast: () => void;
-    onOpenProfile: () => void;
-    onPasteImage: (data: { bytes: Uint8Array; ext: string }) => void;
-    onPasteLongText: (text: string) => void;
-    composerEl?: HTMLTextAreaElement | null;
-  }
+  let { contact }: { contact: ContactResponse } = $props();
 
-  let {
-    contact,
-    terminated,
-    inputText = $bindable(),
-    sending,
-    isCoarsePointer,
-    replyingPreview,
-    editingPreview,
-    replyActive,
-    editActive,
-    onSend,
-    onAttach,
-    onInput,
-    onCancelReply,
-    onCancelEdit,
-    onEditLast,
-    onOpenProfile,
-    onPasteImage,
-    onPasteLongText,
-    composerEl = $bindable(null),
-  }: Props = $props();
+  const { data, composer, files, ui } = getChatContext();
 
-  const MAX_MESSAGE_LENGTH = 10000;
-  const nearLimit = $derived(inputText.length > MAX_MESSAGE_LENGTH - 500);
+  const field = () => composer.el;
+  let composerRootEl = $state<HTMLDivElement | null>(null);
+  const format = new ComposerFormat(field, () => composerRootEl);
+  const shortcodes = new Shortcodes(field, format.replaceRange);
+  const mirror = new FenceMirror(() => composer.inputText, field);
+
+  const replyActive = $derived(!!composer.replyingToId);
+  const editActive = $derived(!!composer.editingId);
+  const nearLimit = $derived(composer.inputText.length > MAX_MESSAGE_LENGTH - 500);
+  let composing = $state(false);
+
   let showEmoji = $state(false);
   let emojiBtnEl = $state<HTMLButtonElement | null>(null);
   let emojiBtnRect = $state<DOMRect | null>(null);
-  let formatBarVisible = $state(false);
-  let stickyFormatBar = $state(false);
-  let popoverPos = $state<{ top: number; left: number } | null>(null);
-  let composerRootEl = $state<HTMLDivElement | null>(null);
 
   // Picker lives in a fixed layer (escapes the composer's backdrop-filter
   // clipping) and anchors by its BOTTOM edge above the button, so shrinking
@@ -141,12 +84,10 @@
     showEmoji = true;
     // On touch devices the keyboard would otherwise cover the picker; dismiss
     // it so the picker takes the space where the keyboard was.
-    if (isCoarsePointer) composerEl?.blur();
+    if (viewport.touch) composer.el?.blur();
   }
 
-  // While the picker is open, re-anchor it to the button whenever the visual
-  // viewport changes size (the keyboard finishing its open/close animation
-  // moves the composer), so it never ends up floating away from the button.
+  // The keyboard moves the composer, so the open picker follows its button.
   $effect(() => {
     if (!showEmoji) return;
     const vv = window.visualViewport;
@@ -155,521 +96,170 @@
     };
     vv?.addEventListener('resize', reanchor);
     vv?.addEventListener('scroll', reanchor);
+    const offKeyboard = onKeyboardOverlap(reanchor);
     return () => {
       vv?.removeEventListener('resize', reanchor);
       vv?.removeEventListener('scroll', reanchor);
+      offKeyboard();
     };
   });
 
-  // Keep the whole index object referenced
-  let scIndex = $state.raw<EmojiIndex | null>(null);
-  let scLoading = false;
-
-  function ensureEmojiIndex() {
-    if (scIndex || scLoading) return;
-    scLoading = true;
-    loadEmojiIndex().then((i) => {
-      scIndex = i;
-      scLoading = false;
+  function handleEmojiSelect(emoji: string, keepOpen: boolean) {
+    const el = composer.el;
+    const text = composer.inputText;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const caret = start + emoji.length;
+    composer.inputText = text.slice(0, start) + emoji + text.slice(end);
+    if (!keepOpen) showEmoji = false;
+    // Writing the value sends the caret to the end.
+    void tick().then(() => {
+      el?.setSelectionRange(caret, caret);
+      if (!keepOpen) el?.focus();
     });
   }
 
-  let shortcodeQuery = $state<string | null>(null);
-  let scSelected = $state(0);
-  let scPos = $state<{ bottom: number; left: number } | null>(null);
-  const scItems = $derived(
-    shortcodeQuery && scIndex ? searchEmojis(scIndex.flat, shortcodeQuery).slice(0, 8) : []
-  );
-
-  function acceptShortcode() {
-    const item = scItems[scSelected];
-    if (!item || !composerEl) return;
-    const caret = composerEl.selectionStart;
-    const start = caret - (shortcodeQuery!.length + 1);
-    const u = applyTone(item, getTone());
-    replaceRange(start, caret, u, start + u.length, start + u.length);
-    shortcodeQuery = null;
-  }
-  let composing = $state(false);
-
-  let mirrorEl = $state<HTMLDivElement | null>(null);
-  let codeBlocks = $state<{ top: number; height: number }[]>([]);
-
-  const ranges = $derived(fenceRanges(inputText));
-
-  // The textarea paints nothing (its text is transparent); this is what the user reads.
-  const segments = $derived.by(() => {
-    const out: Array<{ code: boolean; content: string }> = [];
-    let pos = 0;
-    for (const range of ranges) {
-      if (range.start > pos) out.push({ code: false, content: inputText.slice(pos, range.start) });
-      // A block open at the caret ends on an empty line, which has no rect of its
-      // own; the zero-width space gives the panel one to cover.
-      const tail = range.end >= inputText.length ? '\u200b' : '';
-      out.push({
-        code: true,
-        content: highlightFence(inputText.slice(range.start, range.end)) + tail,
-      });
-      pos = range.end;
-    }
-    if (pos < inputText.length || out.length === 0) {
-      out.push({ code: false, content: inputText.slice(pos) + '\u200b' });
-    }
-    return out;
-  });
-
-  const PANEL_PAD = 3;
-
-  function syncMirror() {
-    if (!composerEl || !mirrorEl) return;
-    mirrorEl.style.width = `${composerEl.clientWidth}px`;
-    mirrorEl.style.height = `${composerEl.clientHeight}px`;
-    mirrorEl.scrollTop = composerEl.scrollTop;
-  }
-
-  // A fenced span wraps over several lines, so its panel spans the outermost
-  // rects, and the panels are drawn under the mirror's own text.
-  function measureCodeBlocks() {
-    syncMirror();
-    if (!mirrorEl) {
-      codeBlocks = [];
+  function handlePaste(e: ClipboardEvent) {
+    const clip = e.clipboardData;
+    if (!clip) return;
+    const text = clip.getData('text/plain');
+    // Spreadsheets copy their cells as text and as a picture of them.
+    const isTable = !!text && /<table[\s>]/i.test(clip.getData('text/html'));
+    const image = isTable ? null : [...clip.items].find((it) => it.type.startsWith('image/'));
+    if (image) {
+      e.preventDefault();
+      const blob = image.getAsFile();
+      if (blob) void files.pasteImage(blob, image.type.split('/')[1] || 'png');
       return;
     }
 
-    const base = mirrorEl.getBoundingClientRect();
-    const next: { top: number; height: number }[] = [];
-
-    mirrorEl.querySelectorAll('.mirror-code').forEach((node) => {
-      const rects = node.getClientRects();
-      if (rects.length === 0) return;
-
-      let top = Infinity;
-      let bottom = -Infinity;
-      for (const rect of rects) {
-        top = Math.min(top, rect.top);
-        bottom = Math.max(bottom, rect.bottom);
-      }
-      next.push({
-        top: top - base.top + mirrorEl!.scrollTop - PANEL_PAD,
-        height: bottom - top + PANEL_PAD * 2,
-      });
-    });
-
-    codeBlocks = next;
-  }
-
-  $effect(() => {
-    void inputText;
-    const frame = requestAnimationFrame(measureCodeBlocks);
-    return () => cancelAnimationFrame(frame);
-  });
-
-  // The field also changes size without the text changing: window resize, the
-  // sidebar opening, the parent growing it a line.
-  $effect(() => {
-    if (!composerEl) return;
-    const observer = new ResizeObserver(() => measureCodeBlocks());
-    observer.observe(composerEl);
-    return () => observer.disconnect();
-  });
-
-  // Suppress selection-driven position updates while we are mid-edit so
-  // the popover doesn't jump between execCommand's collapsed caret and
-  // the re-selected inner range.
-  let isApplyingFormat = false;
-
-  function runEdit(edit: TextEdit) {
-    if (!composerEl) return;
-    isApplyingFormat = true;
-    applyTextEdit(composerEl, edit, () => {
-      isApplyingFormat = false;
-      // Single position update once selection is final.
-      if (formatBarVisible) positionPopoverAtSelection();
-    });
-  }
-
-  function replaceRange(
-    start: number,
-    end: number,
-    text: string,
-    selStart: number,
-    selEnd: number
-  ) {
-    runEdit({ start, end, text, selStart, selEnd });
-  }
-
-  function applyWrap(prefix: string, suffix: string = prefix) {
-    if (!composerEl) return;
-    const el = composerEl;
-    runEdit(computeWrap(el.value, el.selectionStart, el.selectionEnd, prefix, suffix));
-  }
-
-  function applyCode() {
-    if (!composerEl) return;
-    const el = composerEl;
-    runEdit(computeCode(el.value, el.selectionStart, el.selectionEnd));
-  }
-
-  function applyLink() {
-    if (!composerEl) return;
-    const el = composerEl;
-    runEdit(computeLink(el.value, el.selectionStart, el.selectionEnd));
-  }
-
-  const POPOVER_W = 224;
-  const POPOVER_H = 36;
-
-  // The bar is `position: fixed`, so clamping it to the viewport lets it slide
-  // out of the chat column and over the sidebar, which paints on top of it.
-  // Clamp to the composer's own box instead: it never leaves the chat column.
-  function clampPopoverLeft(desired: number): number {
-    const margin = 8;
-    const safe = readInsets();
-    let min = safe.left + margin;
-    let max = window.innerWidth - safe.right - POPOVER_W - margin;
-    const host = composerRootEl?.getBoundingClientRect();
-    if (host) {
-      min = Math.max(min, host.left);
-      max = Math.min(max, host.right - POPOVER_W);
-    }
-    if (max < min) max = min;
-    return clamp(desired, min, max);
-  }
-
-  function positionPopoverAtSelection() {
-    if (!composerEl) {
-      popoverPos = null;
-      return;
-    }
-    const start = composerEl.selectionStart;
-    const coords = getCaretCoords(composerEl, start);
-    const margin = 8;
-    const left = clampPopoverLeft(coords.left - POPOVER_W / 2);
-    let top = coords.top - POPOVER_H - 6;
-    if (top < margin) top = coords.top + coords.height + 6;
-    popoverPos = { top, left };
-  }
-
-  function positionPopoverAt(x: number, y: number) {
-    const margin = 8;
-    const left = clampPopoverLeft(x - POPOVER_W / 2);
-    let top = y - POPOVER_H - 6;
-    if (top < margin) top = y + 6;
-    popoverPos = { top, left };
-  }
-
-  function handleFormatClick(prefix: string, suffix: string = prefix) {
-    stickyFormatBar = true;
-    applyWrap(prefix, suffix);
-  }
-
-  function handleCodeClick() {
-    stickyFormatBar = true;
-    applyCode();
-  }
-
-  function handleLinkClick() {
-    stickyFormatBar = true;
-    applyLink();
-  }
-
-  function updateFormatBar() {
-    if (isApplyingFormat) return;
-    if (!composerEl) return;
-    if (document.activeElement !== composerEl) {
-      if (!stickyFormatBar) formatBarVisible = false;
-      return;
-    }
-    const has = composerEl.selectionEnd > composerEl.selectionStart;
-    formatBarVisible = has || stickyFormatBar;
-    if (formatBarVisible) positionPopoverAtSelection();
-  }
-
-  async function handlePaste(e: ClipboardEvent) {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (const it of items) {
-      if (it.type.startsWith('image/')) {
-        e.preventDefault();
-        const blob = it.getAsFile();
-        if (!blob) return;
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        const ext = it.type.split('/')[1] || 'png';
-        onPasteImage({ bytes, ext });
-        return;
-      }
-    }
-
-    const text = e.clipboardData?.getData('text/plain') ?? '';
     if (!text) return;
-    const selLen = composerEl ? composerEl.selectionEnd - composerEl.selectionStart : 0;
-    if (inputText.length - selLen + text.length <= MAX_MESSAGE_LENGTH) return;
+    const el = composer.el;
+    const selLen = el ? el.selectionEnd - el.selectionStart : 0;
+    if (composer.inputText.length - selLen + text.length <= MAX_MESSAGE_LENGTH) return;
     e.preventDefault();
-    onPasteLongText(text);
+    void files.offerTextAsFile(text);
   }
+
+  const FORMAT_KEYS: Record<string, () => void> = {
+    b: () => format.wrap('**'),
+    i: () => format.wrap('_'),
+    e: format.code,
+  };
+  const FORMAT_SHIFT_KEYS: Record<string, () => void> = {
+    x: () => format.wrap('~~'),
+    p: () => format.wrap('||'),
+    k: format.link,
+  };
 
   function handleKeydown(e: KeyboardEvent) {
-    if (shortcodeQuery && scItems.length) {
-      if (e.key === 'ArrowDown') {
+    if (isImeKey(e)) return;
+    if (shortcodes.onKeydown(e)) return;
+    const el = composer.el;
+
+    if (e.key === 'Tab' && el && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (openFenceAt(el.value, el.selectionStart)) {
         e.preventDefault();
-        scSelected = (scSelected + 1) % scItems.length;
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        scSelected = (scSelected - 1 + scItems.length) % scItems.length;
-        return;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        acceptShortcode();
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        shortcodeQuery = null;
+        format.runEdit(computeIndent(el.value, el.selectionStart, el.selectionEnd, e.shiftKey));
         return;
       }
     }
 
-    if (e.key === 'Tab' && composerEl && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      const { value, selectionStart, selectionEnd } = composerEl;
-      if (openFenceAt(value, selectionStart)) {
-        e.preventDefault();
-        runEdit(computeIndent(value, selectionStart, selectionEnd, e.shiftKey));
-        return;
-      }
-    }
-
-    if (e.key === 'ArrowUp' && inputText === '' && !shortcodeQuery && !editActive && !replyActive) {
+    if (
+      e.key === 'ArrowUp' &&
+      composer.inputText === '' &&
+      !shortcodes.open &&
+      !editActive &&
+      !replyActive
+    ) {
       e.preventDefault();
-      onEditLast();
+      composer.editLast();
       return;
     }
 
     if (e.key === 'Escape') {
-      if (showEmoji) {
-        showEmoji = false;
-        return;
-      }
-      if (formatBarVisible) {
-        formatBarVisible = false;
-        stickyFormatBar = false;
+      if (format.visible) {
+        e.preventDefault();
+        format.hide();
         return;
       }
       if (replyActive) {
         e.preventDefault();
-        onCancelReply();
+        composer.cancelReply();
         return;
       }
       if (editActive) {
         e.preventDefault();
-        onCancelEdit();
+        composer.cancelEdit();
         return;
       }
     }
 
-    const meta = e.metaKey || e.ctrlKey;
-    if (meta && !e.altKey) {
-      const key = e.key.toLowerCase();
-      if (e.shiftKey) {
-        if (key === 'x') {
-          e.preventDefault();
-          applyWrap('~~');
-          return;
-        }
-        if (key === 'p') {
-          e.preventDefault();
-          applyWrap('||');
-          return;
-        }
-        if (key === 'k') {
-          e.preventDefault();
-          applyLink();
-          return;
-        }
-      } else {
-        if (key === 'b') {
-          e.preventDefault();
-          applyWrap('**');
-          return;
-        }
-        if (key === 'i') {
-          e.preventDefault();
-          applyWrap('_');
-          return;
-        }
-        if (key === 'e') {
-          e.preventDefault();
-          applyCode();
-          return;
-        }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+      const run = (e.shiftKey ? FORMAT_SHIFT_KEYS : FORMAT_KEYS)[e.key.toLowerCase()];
+      if (run) {
+        e.preventDefault();
+        run();
+        return;
       }
     }
 
-    if (e.key === 'Enter' && !e.shiftKey && !isCoarsePointer && !shortcodeQuery) {
+    if (e.key === 'Enter' && !e.shiftKey && !viewport.touch && !shortcodes.open) {
       // Inside a block Enter is a newline; ⌘/Ctrl+Enter is the way out.
-      if (composerEl && !e.metaKey && !e.ctrlKey) {
-        if (openFenceAt(composerEl.value, composerEl.selectionStart)) return;
-      }
+      if (el && !e.metaKey && !e.ctrlKey && openFenceAt(el.value, el.selectionStart)) return;
       e.preventDefault();
-      onSend();
+      void composer.send();
     }
   }
 
   function handleSendClick() {
-    onSend();
-    composerEl?.focus();
+    void composer.send();
+    composer.el?.focus();
   }
-
-  function handleEmojiSelect(emoji: string, keepOpen: boolean) {
-    inputText += emoji;
-    if (keepOpen) return;
-    showEmoji = false;
-    tick().then(() => composerEl?.focus());
-  }
-
-  function handleContextMenu(e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    stickyFormatBar = true;
-    formatBarVisible = true;
-    composerEl?.focus();
-    positionPopoverAt(e.clientX, e.clientY);
-  }
-
-  function handleMouseDown(e: MouseEvent) {
-    // Left click in textarea = user is moving caret / starting fresh selection.
-    // Drop the sticky flag so an empty selection actually hides the bar.
-    if (e.button === 0) stickyFormatBar = false;
-  }
-
-  function handleSelect() {
-    if (composerEl) {
-      const has = composerEl.selectionEnd > composerEl.selectionStart;
-      if (!has) stickyFormatBar = false;
-    }
-    updateFormatBar();
-  }
-
-  const SC_RE = /(^|\s):([a-z0-9_+\-]{2,})$/;
-  // A completed :shortcode: token (closing colon typed) → replace instantly.
-  const SC_CLOSE_RE = /(^|\s):([a-z0-9_+\-]+):$/;
-  const SC_TRIGGER_RE = /(^|\s):[a-z0-9_+\-]*:?$/;
 
   function handleInput() {
-    onInput();
-    if (isApplyingFormat) return;
-    if (formatBarVisible) {
-      requestAnimationFrame(positionPopoverAtSelection);
-    }
-    if (!composerEl) return;
-    const before = composerEl.value.slice(0, composerEl.selectionStart);
-
-    if (SC_TRIGGER_RE.test(before)) ensureEmojiIndex();
-
-    // Exact `:name:` → emoji
-    const exact = SC_CLOSE_RE.exec(before);
-    if (exact && scIndex) {
-      const hit = scIndex.byShortcode.get(exact[2]);
-      if (hit) {
-        const caret = composerEl.selectionStart;
-        const start = caret - (exact[2].length + 2); // include both colons
-        const u = applyTone(hit, getTone());
-        replaceRange(start, caret, u, start + u.length, start + u.length);
-        shortcodeQuery = null;
-        return;
-      }
-    }
-
-    const m = SC_RE.exec(before);
-    if (m) {
-      const q = m[2];
-      shortcodeQuery = q;
-      scSelected = 0;
-      const coords = getCaretCoords(composerEl, composerEl.selectionStart);
-      const popW = 220;
-      const margin = 8;
-      const safe = readInsets();
-      const maxLeft = window.innerWidth - safe.right - popW - margin;
-      const left = Math.max(safe.left + margin, Math.min(coords.left, maxLeft));
-      // Anchor the popup ABOVE the caret line so it grows upward and never
-      // clips off the bottom of the viewport (the composer sits at screen bottom).
-      const bottom = window.innerHeight - coords.top + 8;
-      scPos = { bottom, left };
-    } else {
-      shortcodeQuery = null;
-    }
+    composer.onInput();
+    if (format.applying) return;
+    format.onInput();
+    shortcodes.onInput();
   }
-
-  function handleBlur() {
-    setTimeout(() => {
-      if (!composerEl) return;
-      if (document.activeElement !== composerEl) {
-        formatBarVisible = false;
-        stickyFormatBar = false;
-      }
-    }, 120);
-  }
-
-  $effect(() => {
-    function onSel() {
-      if (!composerEl) return;
-      if (document.activeElement !== composerEl) return;
-      updateFormatBar();
-    }
-    function onResize() {
-      if (formatBarVisible) positionPopoverAtSelection();
-    }
-    document.addEventListener('selectionchange', onSel);
-    window.addEventListener('resize', onResize);
-    return () => {
-      document.removeEventListener('selectionchange', onSel);
-      window.removeEventListener('resize', onResize);
-    };
-  });
 </script>
 
 <div class="composer" bind:this={composerRootEl}>
   {#if contact.blocked}
     <div class="blocked-bar">
       <span>{t('chat.composer.blocked')}</span>
-      <button class="blocked-link" onclick={onOpenProfile}>{t('chat.composer.manage')}</button>
+      <button class="blocked-link" onclick={() => ui.openModal('profile')}>
+        {t('chat.composer.manage')}
+      </button>
     </div>
-  {:else if terminated}
+  {:else if data.terminated}
     <div class="blocked-bar">
       <span>{t('chat.composer.terminated', { name: contact.displayName })}</span>
-      <button class="blocked-link" onclick={onOpenProfile}>{t('chat.composer.manage')}</button>
+      <button class="blocked-link" onclick={() => ui.openModal('profile')}>
+        {t('chat.composer.manage')}
+      </button>
     </div>
   {:else}
-    {#if replyActive}
-      <div class="composer-context">
+    {#if replyActive || editActive}
+      <div class={['composer-context', { editing: !replyActive }]}>
         <span class="ctx-bar"></span>
         <div class="ctx-body">
-          <span class="ctx-label">{t('chat.composer.contextReplying')}</span>
-          <span class="ctx-preview">{replyingPreview}</span>
+          <span class="ctx-label">
+            {replyActive ? t('chat.composer.contextReplying') : t('chat.composer.contextEditing')}
+          </span>
+          <span class="ctx-preview" dir="auto">
+            {replyActive ? composer.replyingPreview : composer.editingPreview}
+          </span>
         </div>
         <button
           class="ctx-cancel"
-          onclick={onCancelReply}
-          aria-label={t('chat.composer.cancelReplyAriaLabel')}
-          disabled={sending}
-        >
-          <X size={14} />
-        </button>
-      </div>
-    {:else if editActive}
-      <div class="composer-context editing">
-        <span class="ctx-bar"></span>
-        <div class="ctx-body">
-          <span class="ctx-label">{t('chat.composer.contextEditing')}</span>
-          <span class="ctx-preview">{editingPreview}</span>
-        </div>
-        <button
-          class="ctx-cancel"
-          onclick={onCancelEdit}
-          aria-label={t('chat.composer.cancelEditAriaLabel')}
-          disabled={sending}
+          onclick={replyActive ? composer.cancelReply : composer.cancelEdit}
+          aria-label={
+            replyActive
+              ? t('chat.composer.cancelReplyAriaLabel')
+              : t('chat.composer.cancelEditAriaLabel')
+          }
         >
           <X size={14} />
         </button>
@@ -681,8 +271,7 @@
         class="composer-btn"
         title={t('chat.composer.attachFile')}
         aria-label={t('chat.composer.attachFile')}
-        onclick={onAttach}
-        disabled={sending}
+        onclick={files.openAttach}
       >
         <Paperclip size={18} />
       </button>
@@ -695,60 +284,68 @@
           aria-label={t('chat.composer.emoji')}
           onmousedown={(e) => e.stopPropagation()}
           onclick={toggleEmoji}
-          disabled={sending}
         >
           <Smile size={18} />
         </button>
       </div>
 
-      <div class="input-stack" class:composing>
-        <div class="input-mirror" bind:this={mirrorEl} aria-hidden="true">
-          {#each codeBlocks as block, i (i)}
+      <div class={['input-stack', { composing }]}>
+        <div class="input-mirror" bind:this={mirror.el} dir="auto" aria-hidden="true">
+          {#each mirror.codeBlocks as block, i (i)}
             <div class="code-panel" style="top: {block.top}px; height: {block.height}px"></div>
           {/each}
           <span class="mirror-text">
-            {#each segments as segment, i (i)}{#if segment.code}<span class="mirror-code">
+            {#each mirror.segments as segment, i (i)}
+              {#if segment.code}
+                <span class="mirror-code">
                   {@html segment.content}
-                </span>{:else}{segment.content}{/if}{/each}
+                </span>
+              {:else}
+                {segment.content}
+              {/if}
+            {/each}
           </span>
         </div>
         <textarea
-          bind:this={composerEl}
-          bind:value={inputText}
+          bind:this={composer.el}
+          bind:value={composer.inputText}
+          dir="auto"
           oninput={handleInput}
           onkeydown={handleKeydown}
-          oncontextmenu={handleContextMenu}
-          onmousedown={handleMouseDown}
-          onselect={handleSelect}
-          onscroll={syncMirror}
-          onblur={handleBlur}
+          oncontextmenu={format.onContextMenu}
+          onmousedown={format.onMouseDown}
+          onselect={format.onSelect}
+          onscroll={mirror.sync}
+          onfocus={format.onFocus}
+          onblur={format.onBlur}
           onpaste={handlePaste}
           oncompositionstart={() => (composing = true)}
           oncompositionend={() => (composing = false)}
-          placeholder={editActive
-            ? t('chat.composer.placeholderEditing')
-            : replyActive
-              ? t('chat.composer.placeholderReplying')
-              : t('chat.composer.placeholder', { name: contact.displayName })}
+          placeholder={
+            editActive
+              ? t('chat.composer.placeholderEditing')
+              : replyActive
+                ? t('chat.composer.placeholderReplying')
+                : t('chat.composer.placeholder', { name: contact.displayName })
+          }
           rows="1"
-          disabled={sending}></textarea>
+        ></textarea>
       </div>
 
       {#if nearLimit}
-        <span class="char-count" class:over={inputText.length > MAX_MESSAGE_LENGTH}>
-          {MAX_MESSAGE_LENGTH - inputText.length}
+        <span class={['char-count', { over: composer.inputText.length > MAX_MESSAGE_LENGTH }]}>
+          {MAX_MESSAGE_LENGTH - composer.inputText.length}
         </span>
       {/if}
 
       <button
-        class="send-btn"
-        class:ready={!!inputText.trim() && !sending}
+        class={['send-btn', { ready: composer.inputText.trim() && !composer.savingEdit }]}
         onmousedown={(e) => e.preventDefault()}
         onclick={handleSendClick}
-        disabled={!inputText.trim() || sending}
+        disabled={!composer.inputText.trim() || composer.savingEdit}
         aria-label={t('chat.composer.sendAriaLabel')}
       >
-        {#if sending}
+        {#if composer.savingEdit}
           <Spinner size={16} color="#fff" />
         {:else}
           <Send size={16} />
@@ -761,98 +358,32 @@
 {#if showEmoji}
   <div
     class="emoji-compose-layer"
-    style={emojiPickerPos
-      ? emojiLayerStyle(emojiPickerPos)
-      : `bottom:calc(84px + var(--safe-bottom));left:calc(8px + var(--safe-left));`}
+    style={
+      emojiPickerPos
+        ? emojiLayerStyle(emojiPickerPos)
+        : `bottom:calc(84px + var(--safe-bottom));left:calc(8px + var(--safe-left));`
+    }
   >
     <EmojiPicker
       onSelect={handleEmojiSelect}
       onClose={() => (showEmoji = false)}
-      autoFocus={!isCoarsePointer}
+      autoFocus={!viewport.touch}
     />
   </div>
 {/if}
 
-{#if shortcodeQuery && scItems.length && scPos}
+{#if shortcodes.open && shortcodes.pos}
   <ShortcodeAutocomplete
-    items={scItems}
-    bottom={scPos.bottom}
-    left={scPos.left}
-    bind:selected={scSelected}
-    onPick={(u) => {
-      if (!composerEl) return;
-      const caret = composerEl.selectionStart;
-      const start = caret - (shortcodeQuery!.length + 1);
-      replaceRange(start, caret, u, start + u.length, start + u.length);
-      shortcodeQuery = null;
-    }}
+    items={shortcodes.items}
+    bottom={shortcodes.pos.bottom}
+    left={shortcodes.pos.left}
+    bind:selected={shortcodes.selected}
+    onPick={shortcodes.pick}
   />
 {/if}
 
-{#if formatBarVisible && popoverPos}
-  <div
-    class="format-bar-floating"
-    role="toolbar"
-    tabindex="0"
-    aria-label={t('chat.composer.markdownAria')}
-    style="top: {popoverPos.top}px; left: {popoverPos.left}px;"
-    onmousedown={(e) => e.preventDefault()}
-  >
-    <button
-      class="fmt-btn"
-      title="{t('chat.composer.formatBold')}  (⌘B)"
-      aria-label={t('chat.composer.formatBold')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => handleFormatClick('**')}
-    >
-      <Bold size={14} />
-    </button>
-    <button
-      class="fmt-btn"
-      title="{t('chat.composer.formatItalic')}  (⌘I)"
-      aria-label={t('chat.composer.formatItalic')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => handleFormatClick('_')}
-    >
-      <Italic size={14} />
-    </button>
-    <button
-      class="fmt-btn"
-      title="{t('chat.composer.formatStrike')}  (⌘⇧X)"
-      aria-label={t('chat.composer.formatStrike')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => handleFormatClick('~~')}
-    >
-      <Strikethrough size={14} />
-    </button>
-    <button
-      class="fmt-btn"
-      title="{t('chat.composer.formatCode')}  (⌘E)"
-      aria-label={t('chat.composer.formatCode')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={handleCodeClick}
-    >
-      <Code size={14} />
-    </button>
-    <button
-      class="fmt-btn"
-      title="{t('chat.composer.formatSpoiler')}  (⌘⇧P)"
-      aria-label={t('chat.composer.formatSpoiler')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => handleFormatClick('||')}
-    >
-      <EyeOff size={14} />
-    </button>
-    <button
-      class="fmt-btn"
-      title="{t('chat.composer.formatLink')}  (⌘K)"
-      aria-label={t('chat.composer.formatLink')}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={handleLinkClick}
-    >
-      <Link size={14} />
-    </button>
-  </div>
+{#if format.visible && format.pos}
+  <FormatBar {format} top={format.pos.top} left={format.pos.left} />
 {/if}
 
 <style>
@@ -879,52 +410,6 @@
   }
   .composer:focus-within {
     border-color: var(--accent-selected);
-  }
-
-  .format-bar-floating {
-    position: fixed;
-    z-index: 1000;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 3px;
-    background: var(--surface);
-    backdrop-filter: blur(14px) saturate(140%);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-md);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-    width: fit-content;
-    animation: fmt-in 160ms cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-  @keyframes fmt-in {
-    from {
-      opacity: 0;
-      transform: translateY(4px) scale(0.94);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-  .fmt-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: var(--radius-sm);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-    transition: all var(--transition);
-  }
-  @media (hover: hover) {
-    .fmt-btn:hover {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-    }
-  }
-  .fmt-btn:active {
-    transform: scale(0.92);
   }
 
   .composer-context {
@@ -1059,6 +544,7 @@
     flex: 1;
     position: relative;
     min-width: 0;
+    margin-right: 6px;
   }
 
   textarea,
@@ -1069,6 +555,7 @@
     font-family: inherit;
     letter-spacing: normal;
     tab-size: 2;
+    unicode-bidi: plaintext;
   }
   textarea,
   .mirror-text {
@@ -1166,14 +653,14 @@
     opacity: 0.7;
   }
   .send-btn.ready {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
     transform: scale(1);
     opacity: 1;
   }
   @media (hover: hover) {
     .send-btn.ready:hover {
-      background: var(--accent-hover);
+      background: var(--accent-solid-hover);
       transform: scale(1.06);
     }
   }

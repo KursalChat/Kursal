@@ -31,6 +31,7 @@ pub fn delete_message_history_for(db: &Database, contact_id: String) -> Result<(
     conversation::delete_for_contact(db, &contact_id)?;
     db.raw_delete_prefix(TABLE_FILE_TRANSFERS, &format!("recvpath:{contact_id}:"))?;
     db.raw_delete_prefix(TABLE_PINNED, &format!("{contact_id}:"))?;
+    db.raw_delete_prefix(TABLE_FILES, &format!("{contact_id}:"))?;
     db.raw_delete_prefix(TABLE_MESSAGES, &format!("{contact_id}:"))
 }
 
@@ -38,6 +39,7 @@ pub fn delete_message_history_all(db: &Database) -> Result<()> {
     conversation::delete_all(db)?;
     db.raw_delete_prefix(TABLE_FILE_TRANSFERS, "recvpath:")?;
     db.raw_delete_all(TABLE_PINNED)?;
+    db.raw_delete_all(TABLE_FILES)?;
     db.raw_delete_all(TABLE_MESSAGES)
 }
 

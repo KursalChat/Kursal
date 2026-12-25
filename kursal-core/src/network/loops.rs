@@ -25,10 +25,11 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, Notify, mpsc};
 
 const OFFLINE_PERIODIC_POLL_SECS: u64 = 30 * 60;
 const OFFLINE_SWEEP_COOLDOWN_SECS: u64 = 10 * 60;
+const OFFLINE_MANUAL_SWEEP_COOLDOWN_SECS: u64 = 60;
 const OFFLINE_REPUBLISH_SECS: u64 = 3 * 60 * 60;
 const OFFLINE_POLL_STAGGER_MS: u64 = 1000;
 const PRESENCE_DIAL_INTERVAL_SECS: u64 = 3 * 60;
@@ -267,6 +268,19 @@ pub(super) async fn presence_dial_loop(db: SharedDatabase, network: Arc<Mutex<Ne
     }
 }
 
+static OFFLINE_WAKE: Notify = Notify::const_new();
+
+pub fn request_offline_sync() {
+    OFFLINE_WAKE.notify_one();
+}
+
+async fn next_offline_round(interval: &mut tokio::time::Interval) -> bool {
+    tokio::select! {
+        _ = interval.tick() => false,
+        () = OFFLINE_WAKE.notified() => true,
+    }
+}
+
 pub(super) async fn periodic_offline_poll(
     db: SharedDatabase,
     network: Arc<Mutex<NetworkManager>>,
@@ -277,16 +291,17 @@ pub(super) async fn periodic_offline_poll(
     tokio::time::sleep(Duration::from_secs(10)).await;
 
     let mut last_republish: Option<tokio::time::Instant> = None;
+    let mut manual = false;
 
     loop {
-        log::info!("[offline] periodic poll trigger");
+        log::info!("[offline] periodic poll trigger manual={manual}");
         let cmd_tx = network.lock().await.primary.cmd_tx.clone();
         if let Err(err) = cleanup_stale_transfers(db.clone(), STALE_TRANSFER_MAX_AGE_SECS).await {
             log::warn!("[file] stale transfer cleanup failed: {err}");
         }
 
         if crate::network::swarm::get_connected_peer_count(&cmd_tx).await == 0 {
-            interval.tick().await;
+            manual = next_offline_round(&mut interval).await;
             continue;
         }
 
@@ -294,19 +309,24 @@ pub(super) async fn periodic_offline_poll(
             Ok(c) => c,
             Err(err) => {
                 log::warn!("[offline] periodic poll: load_all failed: {err}");
-                interval.tick().await;
+                manual = next_offline_round(&mut interval).await;
                 continue;
             }
         };
 
         if contacts.is_empty() {
-            interval.tick().await;
+            manual = next_offline_round(&mut interval).await;
             continue;
         }
 
         let now = get_timestamp_secs().unwrap_or(0);
         let last_sweep = get_last_offline_sweep(&db).unwrap_or(0);
-        let mailbox_sweep = now.saturating_sub(last_sweep) >= OFFLINE_SWEEP_COOLDOWN_SECS;
+        let cooldown = if manual {
+            OFFLINE_MANUAL_SWEEP_COOLDOWN_SECS
+        } else {
+            OFFLINE_SWEEP_COOLDOWN_SECS
+        };
+        let mailbox_sweep = now.saturating_sub(last_sweep) >= cooldown;
 
         let do_republish = mailbox_sweep
             && last_republish
@@ -381,7 +401,7 @@ pub(super) async fn periodic_offline_poll(
 
         let _ = event_tx.send(AppEvent::OfflineSync { active: false }).await;
 
-        interval.tick().await;
+        manual = next_offline_round(&mut interval).await;
     }
 }
 

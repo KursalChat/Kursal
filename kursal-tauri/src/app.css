@@ -33,6 +33,38 @@
   animation-timing-function: ease;
 }
 
+/* Route changes move only the page; the sidebar around it swaps in place. */
+html[data-vt='route']::view-transition-old(root),
+html[data-vt='route']::view-transition-new(root) {
+  animation: none;
+}
+html[data-vt='route']::view-transition-old(page) {
+  animation: page-out var(--dur-fast) var(--ease-out) both;
+}
+html[data-vt='route']::view-transition-new(page) {
+  animation: page-in var(--dur-base) var(--ease-out) both;
+}
+html[data-vt='route']::view-transition-group(page) {
+  animation: none;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes page-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 :root {
   /* Window insets. Defaults come from CSS env(), which iOS/desktop populate
    * correctly. Android WebView only fills env() from display cutouts, never
@@ -68,7 +100,8 @@
   --surface-soft: rgba(29, 36, 51, 0.55);
   --accent: #4d8dff;
   --accent-hover: #79a8ff;
-  --accent-solid: #3b7cf0;
+  --accent-solid: #2b6fe0;
+  --accent-solid-hover: color-mix(in srgb, var(--accent-solid), white 10%);
   --accent-dim: rgba(77, 141, 255, 0.15);
   --accent-selected: rgba(77, 141, 255, 0.55);
   --text-primary: #eef3fa;
@@ -84,9 +117,13 @@
   --border-light: rgba(147, 161, 186, 0.1);
   --glow: 0 8px 28px rgba(0, 0, 0, 0.5);
   --bubble-bg: #141a27;
+  /* Dark enough for the faded message time, not only for white text. */
+  --bubble-sent: color-mix(in oklab, var(--accent-solid) 78%, black);
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
+  --radius-bubble: 18px;
+  --radius-bubble-tight: 6px;
   --text-2xs: 11px;
   --text-xs: 12px;
   --text-sm: 13px;
@@ -99,12 +136,23 @@
   --shadow-3: 0 16px 40px rgba(0, 0, 0, 0.45);
   --scrim: rgba(0, 0, 0, 0.5);
   --scrim-strong: rgba(0, 0, 0, 0.72);
+  --on-accent: #fff;
+  --on-warning: #1a1300;
+  --on-media: #fff;
+  --media-bg: #000;
   --blur-sm: blur(8px) saturate(140%);
   --blur-md: blur(14px) saturate(140%);
   --blur-lg: blur(20px) saturate(140%);
   --sidebar-width: 260px;
   --header-height: 52px;
   --transition: 150ms ease;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 340ms;
+  --press-scale: 0.97;
   --code-bg: #0b0f16;
   --code-bar: rgba(147, 161, 186, 0.07);
   --code-border: rgba(147, 161, 186, 0.16);
@@ -128,8 +176,8 @@
   --panel-border: rgba(11, 14, 20, 0.1);
   --surface: rgba(244, 247, 251, 0.97);
   --surface-soft: rgba(221, 229, 240, 0.7);
-  --accent: #2b6fe0;
-  --accent-hover: #1f5fce;
+  --accent: #1f5fce;
+  --accent-hover: #1a4fae;
   --accent-solid: #2b6fe0;
   --accent-dim: rgba(43, 111, 224, 0.12);
   --accent-selected: rgba(43, 111, 224, 0.85);
@@ -139,13 +187,15 @@
   --danger: #c23a2b;
   --danger-hover: #a3301f;
   --danger-dim: rgba(194, 58, 43, 0.1);
-  --warning: #b87a14;
+  --warning: #875702;
+  --on-warning: #fff;
   --success: #1f8a5a;
   --info: #0284c7;
   --border: rgba(11, 14, 20, 0.14);
   --border-light: rgba(11, 14, 20, 0.07);
   --glow: 0 8px 28px rgba(11, 14, 20, 0.1);
   --bubble-bg: #ffffff;
+  --bubble-sent: var(--accent);
   --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-2: 0 6px 20px rgba(15, 23, 42, 0.1);
   --shadow-3: 0 16px 40px rgba(15, 23, 42, 0.16);
@@ -178,7 +228,7 @@
   --surface-soft: rgba(13, 31, 46, 0.55);
   --accent: #38bdf8;
   --accent-hover: #7dd3fc;
-  --accent-solid: #0ea5e9;
+  --accent-solid: #017db3;
   --accent-dim: rgba(56, 189, 248, 0.15);
   --accent-selected: rgba(14, 165, 233, 0.55);
   --border: rgba(125, 211, 252, 0.16);
@@ -195,9 +245,9 @@
   --panel-border: rgba(2, 132, 199, 0.16);
   --surface: rgba(240, 249, 255, 0.97);
   --surface-soft: rgba(224, 242, 254, 0.7);
-  --accent: #0284c7;
-  --accent-hover: #0369a1;
-  --accent-solid: #0284c7;
+  --accent: #0369a1;
+  --accent-hover: #075985;
+  --accent-solid: #0369a1;
   --accent-dim: rgba(2, 132, 199, 0.14);
   --accent-selected: rgba(2, 132, 199, 0.85);
   --border: rgba(2, 132, 199, 0.2);
@@ -218,7 +268,7 @@
   --surface-soft: rgba(13, 33, 24, 0.55);
   --accent: #34d399;
   --accent-hover: #6ee7b7;
-  --accent-solid: #10b981;
+  --accent-solid: #04875d;
   --accent-dim: rgba(52, 211, 153, 0.15);
   --accent-selected: rgba(16, 185, 129, 0.55);
   --border: rgba(110, 231, 183, 0.16);
@@ -235,9 +285,9 @@
   --panel-border: rgba(5, 150, 105, 0.16);
   --surface: rgba(240, 253, 244, 0.97);
   --surface-soft: rgba(220, 252, 231, 0.7);
-  --accent: #059669;
-  --accent-hover: #047857;
-  --accent-solid: #059669;
+  --accent: #047652;
+  --accent-hover: #065f46;
+  --accent-solid: #047652;
   --accent-dim: rgba(5, 150, 105, 0.14);
   --accent-selected: rgba(5, 150, 105, 0.85);
   --border: rgba(5, 150, 105, 0.2);
@@ -258,7 +308,7 @@
   --surface-soft: rgba(36, 20, 16, 0.55);
   --accent: #fb923c;
   --accent-hover: #fdba74;
-  --accent-solid: #f97316;
+  --accent-solid: #c25601;
   --accent-dim: rgba(251, 146, 60, 0.15);
   --accent-selected: rgba(249, 115, 22, 0.55);
   --border: rgba(253, 186, 116, 0.16);
@@ -275,9 +325,9 @@
   --panel-border: rgba(234, 88, 12, 0.16);
   --surface: rgba(255, 247, 237, 0.97);
   --surface-soft: rgba(255, 237, 213, 0.7);
-  --accent: #ea580c;
-  --accent-hover: #c2410c;
-  --accent-solid: #ea580c;
+  --accent: #b44002;
+  --accent-hover: #9a3412;
+  --accent-solid: #b44002;
   --accent-dim: rgba(234, 88, 12, 0.14);
   --accent-selected: rgba(234, 88, 12, 0.85);
   --border: rgba(234, 88, 12, 0.2);
@@ -298,7 +348,7 @@
   --surface-soft: rgba(36, 16, 22, 0.55);
   --accent: #fb7185;
   --accent-hover: #fda4af;
-  --accent-solid: #f43f5e;
+  --accent-solid: #e11d48;
   --accent-dim: rgba(251, 113, 133, 0.15);
   --accent-selected: rgba(244, 63, 94, 0.55);
   --border: rgba(253, 164, 175, 0.16);
@@ -315,8 +365,8 @@
   --panel-border: rgba(225, 29, 72, 0.16);
   --surface: rgba(255, 241, 242, 0.97);
   --surface-soft: rgba(255, 228, 230, 0.7);
-  --accent: #e11d48;
-  --accent-hover: #be123c;
+  --accent: #be123c;
+  --accent-hover: #9f1239;
   --accent-solid: #e11d48;
   --accent-dim: rgba(225, 29, 72, 0.14);
   --accent-selected: rgba(225, 29, 72, 0.85);
@@ -338,7 +388,7 @@
   --surface-soft: rgba(25, 17, 43, 0.55);
   --accent: #c084fc;
   --accent-hover: #d8b4fe;
-  --accent-solid: #a855f7;
+  --accent-solid: #9e4aec;
   --accent-dim: rgba(192, 132, 252, 0.15);
   --accent-selected: rgba(168, 85, 247, 0.55);
   --border: rgba(216, 180, 254, 0.16);
@@ -355,8 +405,8 @@
   --panel-border: rgba(147, 51, 234, 0.16);
   --surface: rgba(245, 243, 255, 0.97);
   --surface-soft: rgba(237, 233, 254, 0.7);
-  --accent: #9333ea;
-  --accent-hover: #7e22ce;
+  --accent: #8a25df;
+  --accent-hover: #7720c2;
   --accent-solid: #9333ea;
   --accent-dim: rgba(147, 51, 234, 0.14);
   --accent-selected: rgba(147, 51, 234, 0.85);
@@ -378,7 +428,7 @@
   --surface-soft: rgba(18, 22, 39, 0.55);
   --accent: #818cf8;
   --accent-hover: #a5b4fc;
-  --accent-solid: #6366f1;
+  --accent-solid: #6265f0;
   --accent-dim: rgba(129, 140, 248, 0.15);
   --accent-selected: rgba(99, 102, 241, 0.55);
   --border: rgba(165, 180, 252, 0.16);
@@ -418,7 +468,7 @@
   --surface-soft: rgba(26, 33, 46, 0.55);
   --accent: #cbd5e1;
   --accent-hover: #e2e8f0;
-  --accent-solid: #94a3b8;
+  --accent-solid: #64748b;
   --accent-dim: rgba(148, 163, 184, 0.14);
   --accent-selected: rgba(100, 116, 139, 0.55);
   --border: rgba(203, 213, 225, 0.14);
@@ -458,7 +508,7 @@
   --surface-soft: rgba(37, 22, 13, 0.55);
   --accent: #f59e0b;
   --accent-hover: #fbbf24;
-  --accent-solid: #d97706;
+  --accent-solid: #b36101;
   --accent-dim: rgba(217, 119, 6, 0.15);
   --accent-selected: rgba(217, 119, 6, 0.55);
   --border: rgba(252, 211, 77, 0.16);
@@ -475,8 +525,8 @@
   --panel-border: rgba(180, 83, 9, 0.16);
   --surface: rgba(253, 246, 236, 0.97);
   --surface-soft: rgba(254, 243, 199, 0.7);
-  --accent: #b45309;
-  --accent-hover: #92400e;
+  --accent: #a24901;
+  --accent-hover: #8c3d0d;
   --accent-solid: #b45309;
   --accent-dim: rgba(180, 83, 9, 0.12);
   --accent-selected: rgba(180, 83, 9, 0.85);
@@ -498,7 +548,7 @@
   --surface-soft: rgba(37, 31, 14, 0.55);
   --accent: #facc15;
   --accent-hover: #fde047;
-  --accent-solid: #eab308;
+  --accent-solid: #957100;
   --accent-dim: rgba(234, 179, 8, 0.15);
   --accent-selected: rgba(234, 179, 8, 0.55);
   --border: rgba(253, 224, 71, 0.16);
@@ -515,8 +565,8 @@
   --panel-border: rgba(161, 98, 7, 0.16);
   --surface: rgba(253, 250, 236, 0.97);
   --surface-soft: rgba(254, 249, 195, 0.7);
-  --accent: #a16207;
-  --accent-hover: #854d0e;
+  --accent: #965b02;
+  --accent-hover: #7f490d;
   --accent-solid: #a16207;
   --accent-dim: rgba(161, 98, 7, 0.12);
   --accent-selected: rgba(161, 98, 7, 0.85);
@@ -538,7 +588,7 @@
   --surface-soft: rgba(10, 39, 34, 0.55);
   --accent: #2dd4bf;
   --accent-hover: #5eead4;
-  --accent-solid: #14b8a6;
+  --accent-solid: #038577;
   --accent-dim: rgba(45, 212, 191, 0.15);
   --accent-selected: rgba(20, 184, 166, 0.55);
   --border: rgba(94, 234, 212, 0.16);
@@ -555,9 +605,9 @@
   --panel-border: rgba(13, 148, 136, 0.16);
   --surface: rgba(240, 253, 250, 0.97);
   --surface-soft: rgba(204, 251, 241, 0.7);
-  --accent: #0d9488;
-  --accent-hover: #0f766e;
-  --accent-solid: #0d9488;
+  --accent: #00736a;
+  --accent-hover: #115e59;
+  --accent-solid: #00736a;
   --accent-dim: rgba(13, 148, 136, 0.14);
   --accent-selected: rgba(13, 148, 136, 0.85);
   --border: rgba(13, 148, 136, 0.2);
@@ -601,11 +651,35 @@ html {
 
 /* Every :hover rule in the app is gated on (hover: hover) so touch devices
  * never hover state after a tap */
+/* Touch press feedback: instant on press, eased on release. Zero specificity,
+ * so any component that styles its own :active or transition wins. */
 @media (hover: none) {
-  button:active,
-  a:active,
-  [role='button']:active {
+  :where(button, a, [role='button']) {
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      opacity var(--dur-base) var(--ease-out),
+      background var(--dur-base) var(--ease-out);
+  }
+  :where(button, a, [role='button']):active {
     opacity: 0.6;
+    transition-duration: 0s;
+  }
+}
+
+:where(.icon-btn, .ib):active:not(:disabled) {
+  scale: 0.94;
+  transition-duration: 0s;
+}
+
+/* Small icon buttons get a 44px touch target without growing visually. */
+@media (pointer: coarse) {
+  :where(.icon-btn, .ib) {
+    position: relative;
+  }
+  :where(.icon-btn, .ib)::after {
+    content: '';
+    position: absolute;
+    inset: min(0px, calc((100% - 44px) / 2));
   }
 }
 
@@ -685,6 +759,15 @@ img[src^='/winston'] {
   border-radius: 1px;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -757,12 +840,15 @@ img[src^='/winston'] {
   transition:
     background var(--transition),
     border-color var(--transition),
-    color var(--transition);
+    color var(--transition),
+    opacity var(--dur-base) var(--ease-out),
+    scale var(--dur-base) var(--ease-spring);
 }
 
 /* Fenced code blocks, rendered by the markdown renderer in chat-utils.ts.
  * Global so the chat bubble and the select-text modal render them the same. */
 .md-code {
+  direction: ltr;
   margin: 0.5em 0 0.2em;
   min-width: 180px;
   max-width: 100%;

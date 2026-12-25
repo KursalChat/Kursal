@@ -18,7 +18,11 @@ vi.mock('#lib/state/confirm.svelte.js', () => ({
 vi.mock('#lib/state/trustedDomains.svelte.js', () => ({
   trustedDomainsState: { isTrusted: () => true, trust: vi.fn() },
 }));
-vi.mock('#lib/i18n', () => ({ t: (k: string) => k, dateLocale: () => 'en' }));
+vi.mock('#lib/i18n', () => ({
+  t: (k: string) => k,
+  dateLocale: () => 'en',
+  locale: { current: 'en' },
+}));
 
 const {
   renderMarkdown,
@@ -148,6 +152,31 @@ describe('renderMarkdown (sanitization)', () => {
   });
 });
 
+describe('renderMarkdown (keeps what was typed)', () => {
+  it('keeps list numbers', () => {
+    expect(renderMarkdown('3. yes')).toContain('<li value="3">yes</li>');
+    expect(renderMarkdown('1. yes\n3. no')).toContain('<li value="3">no</li>');
+    expect(renderMarkdown('1. a\n1. b')).not.toContain('value');
+  });
+
+  it('shows comparisons, emoticons and tables as text', () => {
+    expect(renderMarkdown('`a < b`')).toContain('<code>a &lt; b</code>');
+    expect(renderMarkdown('>:( no')).not.toContain('<blockquote>');
+    expect(renderMarkdown('| a |\n|---|\n| 1 |')).toContain('|---|');
+    expect(renderMarkdown('- [x] done')).toContain('[x] done');
+  });
+
+  it('renders a quote', () => {
+    expect(renderMarkdown('> quote')).toContain('<blockquote>');
+  });
+
+  it('turns a picture into a link instead of an empty bubble', () => {
+    const out = renderMarkdown('![](https://kursal.chat/a.png)');
+    expect(out).toContain('href="https://kursal.chat/a.png"');
+    expect(out).not.toContain('<img');
+  });
+});
+
 describe('pure helpers', () => {
   it('classifies media by extension', () => {
     expect(mediaKindFromFilename('a.png')).toBe('image');
@@ -167,6 +196,15 @@ describe('pure helpers', () => {
     expect(getMessagePreview('   ')).toBe('chat.bubble.emptyPreview');
     expect(getMessagePreview('hello   world')).toBe('hello world');
     expect(getMessagePreview('x'.repeat(100)).endsWith('…')).toBe(true);
+  });
+
+  it('strips markdown and hides spoilers in previews', () => {
+    expect(getMessagePreview('**bold** and _it_ ~~gone~~')).toBe('bold and it gone');
+    expect(getMessagePreview('see [docs](https://x.y) `code`')).toBe('see docs code');
+    expect(getMessagePreview('# Title\n> quote\n- item')).toBe('Title quote item');
+    expect(getMessagePreview('3. yes')).toBe('3. yes');
+    expect(getMessagePreview('the end is ||secret||')).toBe('the end is ▒▒▒');
+    expect(getMessagePreview('snake_case_name stays')).toBe('snake_case_name stays');
   });
 
   it('mid-truncates long filenames keeping the extension', () => {

@@ -3,7 +3,9 @@ use crate::{
     KursalError, Result,
     identity::UserId,
     messaging::enums::{CallOutcome, Direction, KursalMessage, MessageId, MessageStatus},
-    storage::{Database, TABLE_FILE_TRANSFERS, TABLE_MESSAGES, TABLE_PINNED, WriteBatch},
+    storage::{
+        Database, TABLE_FILE_TRANSFERS, TABLE_FILES, TABLE_MESSAGES, TABLE_PINNED, WriteBatch,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,12 +46,12 @@ impl StoredMessage {
 
         let serialized = bincode::serialize(self)?;
 
+        let key = format!("{contact_id}:{message_id}");
         let mut batch = db.batch()?;
-        let inserted = batch.put_if_absent(
-            TABLE_MESSAGES,
-            &format!("{contact_id}:{message_id}"),
-            &serialized,
-        )?;
+        let inserted = batch.put_if_absent(TABLE_MESSAGES, &key, &serialized)?;
+        if inserted && self.is_file() {
+            batch.put(TABLE_FILES, &key, &[])?;
+        }
         batch.commit()?;
 
         Ok(inserted)
@@ -60,12 +62,17 @@ impl StoredMessage {
         let message_id = hex::encode(self.id.0);
 
         let serialized = bincode::serialize(self)?;
+        let key = format!("{contact_id}:{message_id}");
 
-        batch.put(
-            TABLE_MESSAGES,
-            &format!("{contact_id}:{message_id}"),
-            &serialized,
-        )
+        batch.put(TABLE_MESSAGES, &key, &serialized)?;
+        if self.is_file() {
+            batch.put(TABLE_FILES, &key, &[])?;
+        }
+        Ok(())
+    }
+
+    fn is_file(&self) -> bool {
+        matches!(self.payload, KursalMessage::FileOffer(_))
     }
 
     pub fn load(db: &Database, contact_id: &UserId, id: &MessageId) -> Result<Option<Self>> {
@@ -87,6 +94,7 @@ impl StoredMessage {
         let message_id = hex::encode(id.0);
 
         db.raw_delete(TABLE_MESSAGES, &format!("{contact_id}:{message_id}"))?;
+        db.raw_delete(TABLE_FILES, &format!("{contact_id}:{message_id}"))?;
         db.raw_delete(
             TABLE_FILE_TRANSFERS,
             &format!("recvpath:{contact_id}:{message_id}"),
@@ -176,6 +184,30 @@ impl StoredMessage {
             out.push(target);
         }
         out.extend(Self::load_after(db, contact_id, message_id, half)?);
+        Ok(out)
+    }
+
+    pub fn load_files(
+        db: &Database,
+        contact_id: &UserId,
+        limit: usize,
+        before: Option<&MessageId>,
+    ) -> Result<Vec<Self>> {
+        let prefix = hex::encode(contact_id.0);
+        let end = before
+            .map(|id| format!("{}:{}", prefix, hex::encode(id.0)))
+            .unwrap_or_else(|| format!("{};", prefix));
+
+        let mut out = Vec::new();
+        for (key, _) in db.raw_range_rev(TABLE_FILES, &format!("{prefix}:"), &end, limit)? {
+            if let Some(hex_id) = key.split(':').nth(1)
+                && let Ok(bytes) = hex::decode(hex_id)
+                && let Ok(arr) = <[u8; 16]>::try_from(bytes.as_slice())
+                && let Ok(Some(message)) = Self::load(db, contact_id, &MessageId(arr))
+            {
+                out.push(message);
+            }
+        }
         Ok(out)
     }
 

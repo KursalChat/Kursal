@@ -2,6 +2,7 @@
   let {
     value = $bindable(''),
     type = 'text',
+    inputmode,
     placeholder,
     disabled = false,
     width = '220px',
@@ -14,6 +15,7 @@
   }: {
     value?: string;
     type?: 'text' | 'password' | 'number' | 'time';
+    inputmode?: 'decimal';
     placeholder?: string;
     disabled?: boolean;
     width?: string;
@@ -30,6 +32,7 @@
   class="ks-input"
   style="width: {width}"
   {type}
+  {inputmode}
   {placeholder}
   {disabled}
   {min}

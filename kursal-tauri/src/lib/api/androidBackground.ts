@@ -18,6 +18,7 @@ declare global {
         channelName: string,
         channelDescription: string
       ): void;
+      moveToBack(): void;
     };
   }
 }
@@ -33,6 +34,10 @@ export function getKeepConnected(): KeepConnected | null {
 
 export function setKeepConnected(value: KeepConnected): void {
   bridge()?.setMinutes(Number(value));
+}
+
+export function moveAppToBack(): void {
+  bridge()?.moveToBack();
 }
 
 export function setKeepConnectedStrings(s: KeepConnectedStrings): void {

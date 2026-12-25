@@ -8,6 +8,7 @@
     disabled = false,
     size = 'md',
     fullWidth = false,
+    ariaLabel,
   }: {
     value: T;
     options: {
@@ -20,20 +21,29 @@
     disabled?: boolean;
     size?: 'sm' | 'md';
     fullWidth?: boolean;
+    ariaLabel?: string;
   } = $props();
 </script>
 
-<div class="segmented" data-size={size} data-full={fullWidth}>
+<div
+  class="segmented"
+  role="radiogroup"
+  aria-label={ariaLabel}
+  data-size={size}
+  data-full={fullWidth}
+>
   {#each options as opt}
     <button
       type="button"
+      role="radio"
+      aria-checked={value === opt.value}
       class="seg"
       data-active={value === opt.value}
       disabled={disabled || opt.disabled}
       onclick={() => onchange?.(opt.value)}
     >
       {#if opt.icon}
-        {@const Icon = opt.icon}
+        {const Icon = $derived(opt.icon)}
         <Icon size={size === 'sm' ? 12 : 14} />
       {/if}
       <span>{opt.label}</span>

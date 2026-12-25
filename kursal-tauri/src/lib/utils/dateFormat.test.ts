@@ -33,6 +33,17 @@ describe('formatTimeShort', () => {
   });
 });
 
+describe('a sender whose clock is ahead', () => {
+  const ahead = new Date();
+  ahead.setDate(ahead.getDate() + 31);
+  const date = `${ahead.getDate()} ${ahead.toLocaleDateString('en-GB', { month: 'short' })}`;
+
+  it('gets the real date, not a weekday or a time', () => {
+    expect(formatCalendarDay(ahead.getTime())).toContain(date);
+    expect(formatTimeShort(ahead.getTime())).toBe(date);
+  });
+});
+
 describe('isSameDay', () => {
   it('compares calendar days, not elapsed time', () => {
     const a = new Date(2026, 4, 2, 23, 59).getTime();

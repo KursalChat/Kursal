@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { scale } from 'svelte/transition';
+  import type { Snippet } from 'svelte';
   import { notifyError } from '#lib/utils/errors.js';
   import { X, Trash2, Ban, Shield, Copy, Pencil, Check } from '@lucide/svelte';
   import Avatar from './Avatar.svelte';
   import SecurityCodeModal from './SecurityCodeModal.svelte';
-  import { notifications } from '#lib/state/notifications.svelte.js';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import type { ContactResponse } from '#lib/types.js';
   import { removeContact, setContactBlocked } from '#lib/api/contacts.js';
@@ -12,15 +11,26 @@
   import { busy } from '#lib/utils/busy.svelte.js';
   import { flash } from '#lib/utils/flash.svelte.js';
   import { copyText } from '#lib/utils/clipboard.js';
-  import { trapFocus } from '#lib/utils/focusTrap.js';
+  import { isImeKey } from '#lib/utils/ime.js';
   import Spinner from './Spinner.svelte';
+  import Sheet from './Sheet.svelte';
   import { t } from '#lib/i18n/index.js';
 
   const blockBusy = busy();
   const removeBusy = busy();
   const copiedUserId = flash();
 
-  let { contact, onClose }: { contact: ContactResponse | null; onClose: () => void } = $props();
+  let {
+    contact,
+    onClose,
+    quickActions,
+    children,
+  }: {
+    contact: ContactResponse | null;
+    onClose: () => void;
+    quickActions?: Snippet;
+    children?: Snippet;
+  } = $props();
 
   let showSecurityModal = $state(false);
   let editingName = $state(false);
@@ -30,6 +40,11 @@
     if (!contact) return;
     nameInput = contactsState.aliasFor(contact.userId) ?? '';
     editingName = true;
+  }
+
+  function focusOnMount(node: HTMLInputElement) {
+    node.focus();
+    node.select();
   }
 
   async function saveAlias() {
@@ -67,13 +82,8 @@
     await blockBusy.run(async () => {
       try {
         await setContactBlocked(userId, willBlock);
-        contactsState.upsert({ ...contact, blocked: willBlock });
-        notifications.push(
-          t(willBlock ? 'profile.successBlocked' : 'profile.successUnblocked', {
-            name: displayName,
-          }),
-          'success'
-        );
+        const target = contactsState.getById(userId);
+        if (target) contactsState.upsert({ ...target, blocked: willBlock });
       } catch (e) {
         notifyError(e, willBlock ? 'profile.errorBlock' : 'profile.errorUnblock');
       }
@@ -98,124 +108,109 @@
     await removeBusy.run(async () => {
       try {
         await removeContact(userId);
-        notifications.push(t('profile.successRemoved', { name: displayName }), 'success');
         onClose();
       } catch (e) {
         notifyError(e, 'profile.errorRemove');
       }
     });
   }
-
-  function handleBackdropClick(e: MouseEvent) {
-    if (e.target === e.currentTarget) {
-      onClose();
-    }
-  }
 </script>
 
-<div
-  class="modal-backdrop"
-  role="presentation"
-  onclick={handleBackdropClick}
-  onkeydown={(e) => {
-    if (e.key === 'Escape') onClose();
-  }}
+<Sheet
+  title={contact?.displayName}
+  {onClose}
+  width={320}
+  padding="32px 24px 24px"
+  gap="32px"
+  scroll
+  z={100}
 >
-  <div
-    class="modal"
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-    use:trapFocus={{ active: !showSecurityModal }}
-    in:scale={{ duration: 200, start: 0.94, opacity: 0 }}
-    out:scale={{ duration: 150, start: 0.94, opacity: 0 }}
-  >
-    <button class="close-btn" onclick={onClose} aria-label={t('common.close')}>
-      <X size={20} />
-    </button>
+  <button class="close-btn" onclick={onClose} aria-label={t('common.close')}>
+    <X size={20} />
+  </button>
 
-    {#if contact}
-      <div class="profile-content">
-        <Avatar name={contact.displayName} src={contact.avatarPath} size={84} />
-        {#if editingName}
-          <div class="name-row">
-            <input
-              class="nickname-input"
-              bind:value={nameInput}
-              maxlength="32"
-              placeholder={contact.profileName ?? contact.displayName}
-              onkeydown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Enter') void saveAlias();
-                if (e.key === 'Escape') editingName = false;
-              }}
-            />
-            <button class="icon-btn" onclick={saveAlias} aria-label={t('common.save')}>
-              <Check size={15} />
-            </button>
-          </div>
-        {:else}
-          <div class="name-row">
-            <h2>{contact.displayName}</h2>
-            <button class="icon-btn" onclick={startEditName} aria-label={t('profile.nicknameEdit')}>
-              <Pencil size={13} />
-            </button>
-          </div>
-          {#if contactsState.aliasFor(contact.userId) && contact.profileName}
-            <span class="real-name">~ {contact.profileName}</span>
-          {/if}
-        {/if}
-
-        <div class="user-id-card">
-          <div class="user-id-row">
-            <span class="user-id-label">{t('profile.userIdLabel')}</span>
-            <button
-              class="copy-btn"
-              class:confirmed={copiedUserId.active}
-              onclick={copyUserId}
-              title={t('profile.copyUserId')}
-              aria-label={copiedUserId.active ? t('common.copied') : t('profile.copyUserId')}
-            >
-              {#if copiedUserId.active}
-                <Check size={13} />
-              {:else}
-                <Copy size={13} />
-              {/if}
-            </button>
-          </div>
-          <code class="user-id-value">{contact.userId}</code>
+  {#if contact}
+    <div class="profile-content">
+      <Avatar name={contact.displayName} src={contact.avatarPath} size={84} />
+      {#if editingName}
+        <div class="name-row">
+          <input
+            class="nickname-input"
+            bind:value={nameInput}
+            maxlength="32"
+            placeholder={contact.profileName ?? contact.displayName}
+            {@attach focusOnMount}
+            onkeydown={(e) => {
+              e.stopPropagation();
+              if (isImeKey(e)) return;
+              if (e.key === 'Enter') void saveAlias();
+              if (e.key === 'Escape') editingName = false;
+            }}
+          />
+          <button class="icon-btn" onclick={saveAlias} aria-label={t('common.save')}>
+            <Check size={15} />
+          </button>
         </div>
-      </div>
+      {:else}
+        <div class="name-row">
+          <h2>{contact.displayName}</h2>
+          <button class="icon-btn" onclick={startEditName} aria-label={t('profile.nicknameEdit')}>
+            <Pencil size={13} />
+          </button>
+        </div>
+        {#if contactsState.aliasFor(contact.userId) && contact.profileName}
+          <span class="real-name">~ {contact.profileName}</span>
+        {/if}
+      {/if}
 
-      <div class="actions">
-        <button class="secondary-btn" onclick={() => (showSecurityModal = true)}>
-          <Shield size={16} />
-          {contact.verified ? t('profile.viewSecurityCode') : t('profile.verifySecurityCode')}
-        </button>
-        <button
-          class="danger-btn block-btn"
-          onclick={handleToggleBlock}
-          disabled={blockBusy.active}
-        >
-          {#if blockBusy.active}
-            <Spinner size={16} color="currentColor" />
-          {:else}
-            <Ban size={16} />
-          {/if}
-          {contact.blocked ? t('profile.unblockContact') : t('profile.blockContact')}
-        </button>
-        <button class="danger-btn" onclick={handleRemoveContact} disabled={removeBusy.active}>
-          {#if removeBusy.active}
-            <Spinner size={16} color="currentColor" />
-          {:else}
-            <Trash2 size={16} />
-          {/if}
-          {t('profile.removeContact')}
-        </button>
+      {@render quickActions?.()}
+
+      <div class="user-id-card">
+        <div class="user-id-row">
+          <span class="user-id-label">{t('profile.userIdLabel')}</span>
+          <button
+            class={['copy-btn', { confirmed: copiedUserId.active }]}
+            onclick={copyUserId}
+            title={t('profile.copyUserId')}
+            aria-label={copiedUserId.active ? t('common.copied') : t('profile.copyUserId')}
+          >
+            {#if copiedUserId.active}
+              <Check size={13} />
+            {:else}
+              <Copy size={13} />
+            {/if}
+          </button>
+        </div>
+        <code class="user-id-value">{contact.userId}</code>
       </div>
-    {/if}
-  </div>
-</div>
+    </div>
+
+    {@render children?.()}
+
+    <div class="actions">
+      <button class="secondary-btn" onclick={() => (showSecurityModal = true)}>
+        <Shield size={16} />
+        {contact.verified ? t('profile.viewSecurityCode') : t('profile.verifySecurityCode')}
+      </button>
+      <button class="danger-btn block-btn" onclick={handleToggleBlock} disabled={blockBusy.active}>
+        {#if blockBusy.active}
+          <Spinner size={16} color="currentColor" />
+        {:else}
+          <Ban size={16} />
+        {/if}
+        {contact.blocked ? t('profile.unblockContact') : t('profile.blockContact')}
+      </button>
+      <button class="danger-btn" onclick={handleRemoveContact} disabled={removeBusy.active}>
+        {#if removeBusy.active}
+          <Spinner size={16} color="currentColor" />
+        {:else}
+          <Trash2 size={16} />
+        {/if}
+        {t('profile.removeContact')}
+      </button>
+    </div>
+  {/if}
+</Sheet>
 
 {#if showSecurityModal && contact}
   <SecurityCodeModal
@@ -226,43 +221,6 @@
 {/if}
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(2, 6, 23, 0.7);
-    backdrop-filter: blur(8px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-    z-index: 100;
-    animation: backdrop-in 0.18s ease;
-  }
-  @keyframes backdrop-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-
-  .modal {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    width: 90%;
-    max-width: 320px;
-    max-height: 100%;
-    overflow-y: auto;
-    padding: 32px 24px 24px;
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 32px;
-    box-shadow: var(--glow);
-  }
-
   .close-btn {
     position: absolute;
     top: 16px;

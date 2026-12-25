@@ -18,6 +18,8 @@ pub enum KursalError {
     InsufficientSpace { needed: u64, available: u64 },
     #[error("cannot strip metadata from this image")]
     UnstrippableImage,
+    #[error("file offer not found")]
+    FileOfferNotFound,
 
     // Typed external sources: just use `?`
     #[error("IO error: {0}")]

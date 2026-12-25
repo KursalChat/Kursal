@@ -36,7 +36,7 @@
 <div class="check" transition:slide={{ duration: 180, easing: cubicOut }}>
   <ol class="word-grid" aria-label={t('addContact.otp.enteredWordsAriaLabel')}>
     {#each words as word, i}
-      <li class:bad={issues[i] != null}>
+      <li class={{ bad: issues[i] != null }}>
         <span class="word-index">{(i + 1).toString().padStart(2, '0')}</span>
         <input
           class="word-value"

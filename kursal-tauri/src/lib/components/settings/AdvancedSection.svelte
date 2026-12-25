@@ -39,6 +39,7 @@
     type KeepConnected,
   } from '#lib/api/androidBackground.js';
   import { settingsState } from '#lib/state/settings.svelte.js';
+  import { settingsDirty } from '#lib/state/settingsDirty.svelte.js';
   import { confirmDialog } from '#lib/state/confirm.svelte.js';
   import { notifications } from '#lib/state/notifications.svelte.js';
   import { notifyError } from '#lib/utils/errors.js';
@@ -86,6 +87,7 @@
   ]);
 
   let api = $state<LocalApiConfig>({ ...settingsState.localApi });
+  let apiPort = $state(String(settingsState.localApi.port));
   let apiSaving = $state(false);
   const copiedToken = flash();
   let apiInitialized = $state(settingsState.loaded);
@@ -164,6 +166,7 @@
     await settingsState.load();
     if (!apiInitialized) {
       api = { ...settingsState.localApi };
+      apiPort = String(api.port);
       apiInitialized = true;
     }
     try {
@@ -176,8 +179,15 @@
   const apiDirty = $derived(
     api.enabled !== settingsState.localApi.enabled ||
       api.hostOnNetwork !== settingsState.localApi.hostOnNetwork ||
-      api.port !== settingsState.localApi.port
+      apiPort !== String(settingsState.localApi.port)
   );
+
+  $effect(() => {
+    settingsDirty.value = apiInitialized && apiDirty;
+    return () => {
+      settingsDirty.value = false;
+    };
+  });
 
   async function handleCheckForUpdates() {
     checkingForUpdates = true;
@@ -257,12 +267,12 @@
     try {
       const clean: LocalApiConfig = {
         ...api,
-        port: clamp(Math.floor(api.port || 4892), 1, 65535),
+        port: clamp(Math.floor(Number(apiPort) || 4892), 1, 65535),
       };
       const enablingApi = !settingsState.localApi.enabled && clean.enabled;
       await settingsState.setLocalApi(clean);
       api = { ...clean };
-      notifications.push(t('settings.advanced.successApiSaved'), 'info');
+      apiPort = String(clean.port);
       if (enablingApi) {
         await confirmDialog({
           title: t('settings.advanced.restartRequiredTitle'),
@@ -283,7 +293,6 @@
     try {
       newToken = await generateLocalApiToken();
       tokenVisible = false;
-      notifications.push(t('settings.advanced.successNewToken'), 'info');
     } catch (e) {
       notifyError(e);
     } finally {
@@ -317,14 +326,6 @@
     cliBusy = true;
     try {
       cliStatus = await setCliInstalled(install);
-      notifications.push(
-        t(
-          install
-            ? 'settings.advanced.successCliInstalled'
-            : 'settings.advanced.successCliUninstalled'
-        ),
-        'success'
-      );
     } catch (e) {
       notifyError(e, 'settings.advanced.errorCli');
       try {
@@ -406,6 +407,7 @@
       description={t('settings.advanced.keepConnectedDescription')}
     >
       <Segmented
+        ariaLabel={t('settings.advanced.keepConnectedRow')}
         value={keepConnected}
         options={keepConnectedOptions}
         onchange={handleKeepConnected}
@@ -426,12 +428,14 @@
     </Button>
   </SettingRow>
   <SettingRow
-    title={isMobile
-      ? t('settings.advanced.updateNoticesRow')
-      : t('settings.advanced.autoUpdaterRow')}
-    description={isMobile
-      ? t('settings.advanced.updateNoticesDescription')
-      : t('settings.advanced.autoUpdaterDescription')}
+    title={
+      isMobile ? t('settings.advanced.updateNoticesRow') : t('settings.advanced.autoUpdaterRow')
+    }
+    description={
+      isMobile
+        ? t('settings.advanced.updateNoticesDescription')
+        : t('settings.advanced.autoUpdaterDescription')
+    }
   >
     <Toggle
       checked={autoUpdater}
@@ -444,6 +448,7 @@
     description={t('settings.advanced.channelDescription')}
   >
     <Segmented
+      ariaLabel={t('settings.advanced.channelRow')}
       value={updateChannel}
       options={channelOptions}
       onchange={handleUpdateChannel}
@@ -483,8 +488,9 @@
         min={1}
         max={65535}
         width="96px"
-        value={String(api.port)}
-        onchange={(v) => (api = { ...api, port: Number(v) || 4892 })}
+        ariaLabel={t('settings.advanced.portRow')}
+        value={apiPort}
+        onchange={(v) => (apiPort = v)}
       />
     </SettingRow>
     {#if settingsState.localApi.enabled}
@@ -569,10 +575,10 @@
   description={t('settings.advanced.benchmarksDescription')}
 >
   {#each benchmarks as bench (bench.id)}
-    {@const isOpen = openId === bench.id}
-    {@const isRunningThis = runningId === bench.id}
-    {@const locked = runningId !== null}
-    <div class="collapser" class:open={isOpen}>
+    {const isOpen = $derived(openId === bench.id)}
+    {const isRunningThis = $derived(runningId === bench.id)}
+    {const locked = $derived(runningId !== null)}
+    <div class={['collapser', { open: isOpen }]}>
       <button
         class="collapse-head"
         disabled={locked && !isRunningThis}

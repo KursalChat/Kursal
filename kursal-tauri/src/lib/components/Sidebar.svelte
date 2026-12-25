@@ -4,47 +4,42 @@
   import {
     UserPlus,
     Settings as SettingsIcon,
-    X,
     MessageSquare,
     Search,
-    Pin,
     Check,
-    Trash2,
-    BellOff,
-    Bell,
     Archive,
     ChevronDown,
-    Pencil,
-    Ban,
+    ChevronRight,
     Mic,
     MicOff,
     Headphones,
     HeadphoneOff,
-    Mail,
+    CircleAlert,
+    RotateCcw,
   } from '@lucide/svelte';
   import { connectionLabel } from '#lib/utils/connectionLabel.js';
   import { contactsState } from '#lib/state/contacts.svelte.js';
   import { messagesState } from '#lib/state/messages.svelte.js';
   import { profileState } from '#lib/state/profile.svelte.js';
-  import { pinnedConvosState } from '#lib/state/pinnedConvos.svelte.js';
   import { archivedConvosState } from '#lib/state/archivedConvos.svelte.js';
-  import { uiState } from '#lib/state/ui.svelte.js';
-  import { removeContact, setContactBlocked } from '#lib/api/contacts.js';
-  import { notifications } from '#lib/state/notifications.svelte.js';
-  import { confirmDialog } from '#lib/state/confirm.svelte.js';
+  import { viewport } from '#lib/state/viewport.svelte.js';
   import { OS, isMobile } from '#lib/api/window.js';
-  import { clamp } from '#lib/utils/geometry.js';
-  import { createLongPress } from '#lib/utils/timers.js';
   import { truncate } from '#lib/utils/text.js';
+  import { contactActions } from '#lib/utils/contactActions.js';
+  import { arrowNav } from '#lib/utils/arrowNav.js';
   import Avatar from '#lib/components/Avatar.svelte';
+  import IconButton from '#lib/components/IconButton.svelte';
+  import Badge from '#lib/components/Badge.svelte';
   import ContactRow from '#lib/components/ContactRow.svelte';
+  import ContextMenu from '#lib/components/ContextMenu.svelte';
+  import HomeHeader from '#lib/components/home/HomeHeader.svelte';
+  import PullToSync from '#lib/components/PullToSync.svelte';
   import CallDock from '#lib/components/CallDock.svelte';
   import { callState } from '#lib/state/call.svelte.js';
   import OfflineSyncIndicator from '#lib/components/OfflineSyncIndicator.svelte';
   import type { ContactResponse, ConnectionChangedPayload } from '#lib/types.js';
-  import { readInsets } from '#lib/utils/android-insets.js';
-  import * as haptics from '#lib/utils/haptics.js';
   import { t } from '#lib/i18n/index.js';
+  import { log } from '#lib/utils/log.js';
 
   interface Props {
     contacts: ContactResponse[];
@@ -91,71 +86,11 @@
     audioMenu = null;
   }
 
-  // Drawer swipe: grab from the screen edge to open, drag anywhere on the panel
-  // to close. Only in drawer mode, which the CSS switches on at the same width.
-  const DRAWER_MAX_WIDTH = 768;
-  const EDGE_ZONE = 32;
-  const AXIS_LOCK = 10;
-  const COMMIT = 72;
-
-  let asideEl = $state<HTMLElement | null>(null);
-  let swipe: { x: number; y: number; opening: boolean; locked: boolean } | null = null;
-
-  function drawerWidth(): number {
-    return asideEl?.offsetWidth || 300;
-  }
-
-  function onDrawerTouchStart(e: TouchEvent) {
-    swipe = null;
-    if (e.touches.length !== 1 || window.innerWidth > DRAWER_MAX_WIDTH) return;
-    const touch = e.touches[0];
-    const open = uiState.mobileSidebarOpen;
-    if (!open && touch.clientX > readInsets().left + EDGE_ZONE) return;
-    if (open && !asideEl?.contains(e.target as Node)) return;
-    swipe = { x: touch.clientX, y: touch.clientY, opening: !open, locked: false };
-  }
-
-  function onDrawerTouchMove(e: TouchEvent) {
-    if (!swipe) return;
-    const touch = e.touches[0];
-    const dx = touch.clientX - swipe.x;
-    const dy = touch.clientY - swipe.y;
-    if (!swipe.locked) {
-      if (Math.abs(dx) < AXIS_LOCK && Math.abs(dy) < AXIS_LOCK) return;
-      // A vertical intent belongs to the contact list, so drop the gesture.
-      if (Math.abs(dy) >= Math.abs(dx)) {
-        swipe = null;
-        return;
-      }
-      swipe.locked = true;
-    }
-    const width = drawerWidth();
-    const offset = (swipe.opening ? 0 : width) + dx;
-    uiState.sidebarDrag = Math.max(0, Math.min(1, offset / width));
-  }
-
-  function onDrawerTouchEnd() {
-    if (!swipe) return;
-    const progress = uiState.sidebarDrag;
-    if (progress !== null) {
-      const threshold = Math.min(COMMIT, drawerWidth() * 0.35) / drawerWidth();
-      const open = swipe.opening ? progress > threshold : progress > 1 - threshold;
-      if (open !== uiState.mobileSidebarOpen) {
-        uiState.mobileSidebarOpen = open;
-        void haptics.impact('light');
-      }
-    }
-    swipe = null;
-    uiState.sidebarDrag = null;
-  }
-
   function handleAddContact() {
-    uiState.mobileSidebarOpen = false;
     goto('/add-contact');
   }
 
   function handleSettings() {
-    uiState.mobileSidebarOpen = false;
     goto('/settings');
   }
 
@@ -173,20 +108,19 @@
     return connectionLabel(status, contactId ? contactsState.lastSeenAt(contactId) : null);
   }
 
-  let contactMenu = $state<{ userId: string; x: number; y: number } | null>(null);
-  const contactLongPress = createLongPress(500);
-  function openContactMenu(userId: string, x: number, y: number) {
-    const safe = readInsets();
-    contactMenu = {
-      userId,
-      x: clamp(x, safe.left + 8, window.innerWidth - safe.right - 200),
-      y: clamp(y, safe.top + 8, window.innerHeight - safe.bottom - 260),
-    };
+  let sidebarEl: HTMLElement;
+  let collapsed = $state(false);
+
+  // Written straight to the style so scrolling never re-renders the sidebar.
+  function onListScroll(e: Event) {
+    if (!viewport.compact) return;
+    const top = (e.currentTarget as HTMLElement).scrollTop;
+    sidebarEl.style.setProperty('--collapse', String(Math.min(1, Math.max(0, (top - 8) / 32))));
+    collapsed = top > 8;
   }
-  function startContactLongPress(e: TouchEvent, userId: string) {
-    const tp = e.touches[0];
-    contactLongPress.start(() => openContactMenu(userId, tp.clientX, tp.clientY));
-  }
+
+  let contactMenu = $state<{ userId: string; x: number; y: number; flipY?: number } | null>(null);
+
   let renamingId = $state<string | null>(null);
   let renameValue = $state('');
 
@@ -204,193 +138,129 @@
     }
     renamingId = null;
   }
-
-  async function handleToggleBlock(userId: string) {
-    contactMenu = null;
-    const c = contactsState.getById(userId);
-    if (!c) return;
-    const willBlock = !c.blocked;
-    const ok = await confirmDialog({
-      title: t(willBlock ? 'profile.blockConfirmTitle' : 'profile.unblockConfirmTitle', {
-        name: c.displayName,
-      }),
-      message: t(willBlock ? 'profile.blockConfirmMessage' : 'profile.unblockConfirmMessage'),
-      tone: 'warning',
-      confirmLabel: t(willBlock ? 'profile.blockConfirmLabel' : 'profile.unblockConfirmLabel'),
-    });
-    if (!ok) return;
-    try {
-      await setContactBlocked(userId, willBlock);
-      contactsState.upsert({ ...c, blocked: willBlock });
-      notifications.push(
-        t(willBlock ? 'profile.successBlocked' : 'profile.successUnblocked', {
-          name: c.displayName,
-        }),
-        'success'
-      );
-    } catch (e) {
-      notifyError(e, willBlock ? 'profile.errorBlock' : 'profile.errorUnblock');
-    }
-  }
-
-  async function handleDeleteContact(userId: string) {
-    contactMenu = null;
-    const c = contactsState.getById(userId);
-    const ok = await confirmDialog({
-      title: t('layout.contactMenu.deleteTitle'),
-      message: t('layout.contactMenu.deleteMessage', {
-        name: c?.displayName ?? '',
-      }),
-      confirmLabel: t('layout.contactMenu.deleteConfirm'),
-      tone: 'danger',
-    });
-    if (!ok) return;
-    try {
-      await removeContact(userId);
-      contactsState.remove(userId);
-      if (currentChatId === userId) goto('/', { replaceState: true });
-    } catch (e) {
-      notifyError(e, 'profile.errorRemove');
-    }
-  }
 </script>
 
-<svelte:window
-  onpointerdown={onWindowPointerDown}
-  ontouchstart={onDrawerTouchStart}
-  ontouchmove={onDrawerTouchMove}
-  ontouchend={onDrawerTouchEnd}
-  ontouchcancel={onDrawerTouchEnd}
-/>
+<svelte:window onpointerdown={onWindowPointerDown} />
 
-<aside
-  class="sidebar"
-  class:open={uiState.mobileSidebarOpen}
-  class:dragging={uiState.sidebarDrag !== null}
-  style={uiState.sidebarDrag !== null
-    ? `transform: translateX(${(uiState.sidebarDrag - 1) * 100}%)`
-    : ''}
-  bind:this={asideEl}
->
+<aside class={['sidebar', { collapsed }]} bind:this={sidebarEl}>
   <div class="sidebar-header" data-tauri-drag-region>
-    <button
-      class="brand"
-      onclick={() => {
-        uiState.mobileSidebarOpen = false;
-        goto('/');
-      }}
-    >
+    <button class="brand" onclick={() => goto('/')}>
       <h1>{t('layout.appName')}<span class="prompt">:~$</span></h1>
     </button>
     <div class="header-actions">
-      <button
-        class="icon-btn"
+      <IconButton
+        icon={UserPlus}
+        label={t('layout.addContact')}
+        size={17}
+        box={viewport.compact ? 38 : 34}
         onclick={handleAddContact}
-        title={t('layout.addContact')}
-        aria-label={t('layout.addContact')}
         data-tour="add-contact-btn"
-      >
-        <UserPlus size={17} />
-      </button>
-      <button
-        class="icon-btn"
+      />
+      <IconButton
+        icon={SettingsIcon}
+        label={t('layout.settings')}
+        size={17}
+        box={viewport.compact ? 38 : 34}
         onclick={handleSettings}
-        title={t('layout.settings')}
-        aria-label={t('layout.settings')}
-      >
-        <SettingsIcon size={17} />
-      </button>
-      <button
-        class="icon-btn mobile-close"
-        onclick={() => (uiState.mobileSidebarOpen = false)}
-        aria-label={t('layout.closeMenu')}
-      >
-        <X size={18} />
-      </button>
+      />
     </div>
   </div>
 
-  <button class="search-trigger" onclick={onOpenCommand}>
-    <Search size={14} />
-    <span class="search-trigger-text">{t('layout.searchPlaceholder')}</span>
-    {#if !isMobile}
-      <kbd class="search-kbd">{searchHint}</kbd>
-    {/if}
-  </button>
+  {#if !viewport.compact}
+    {@render searchTrigger()}
+  {/if}
 
-  <div class="contacts-list">
-    {#if contactsState.loading}
-      <div class="skeleton-list" aria-label={t('layout.loadingContacts')}>
-        {#each Array(5) as _, i}
-          <div class="skeleton-row" style="animation-delay: {i * 80}ms">
-            <div class="sk-avatar"></div>
-            <div class="sk-meta">
-              <div class="sk-line sk-name"></div>
-              <div class="sk-line sk-preview"></div>
+  <div class="contacts-list" {@attach arrowNav('.contact-row')} onscroll={onListScroll}>
+    <PullToSync enabled={viewport.compact && viewport.touch}>
+      {#if viewport.compact}
+        <div class="large-title" aria-hidden="true">
+          {t('layout.appName')}<span class="prompt">:~$</span>
+        </div>
+        {@render searchTrigger()}
+        <HomeHeader />
+      {/if}
+      {#if contactsState.loading}
+        <div class="skeleton-list" aria-label={t('layout.loadingContacts')}>
+          {#each Array(5) as _, i}
+            <div class="skeleton-row" style="animation-delay: {i * 80}ms">
+              <div class="sk-avatar"></div>
+              <div class="sk-meta">
+                <div class="sk-line sk-name"></div>
+                <div class="sk-line sk-preview"></div>
+              </div>
             </div>
-          </div>
-        {/each}
-      </div>
-    {:else if contactsState.contacts.length === 0}
-      <div class="empty-state column">
-        <div class="empty-glyph"><MessageSquare size={24} /></div>
-        <span>{t('layout.noContacts')}</span>
-        <button class="empty-cta" onclick={handleAddContact} data-tour="add-contact-empty">
-          <UserPlus size={14} />
-          {t('layout.addFirstContact')}
-        </button>
-      </div>
-    {:else}
-      {#snippet contactRow(contact: ContactResponse, ci: number)}
-        <ContactRow
-          {contact}
-          index={ci}
-          active={currentChatId === contact.userId}
-          statusLabel={getStatusLabel(
-            contactsState.connectionStatus[contact.userId],
-            contact.userId
-          )}
-          lastMessageTs={getLastMessageTs(contact.userId)}
-          renaming={renamingId === contact.userId}
-          bind:renameValue
-          onOpen={() => {
-            if (contactMenu) return;
-            goto('/chat/' + contact.userId);
-            uiState.mobileSidebarOpen = false;
-          }}
-          onOpenMenu={(x, y) => openContactMenu(contact.userId, x, y)}
-          onLongPressStart={(e) => startContactLongPress(e, contact.userId)}
-          onLongPressCancel={contactLongPress.cancel}
-          onCommitRename={() => void commitRename(contact.userId)}
-          onCancelRename={() => (renamingId = null)}
-        />
-      {/snippet}
-
-      {#each activeContacts as contact, ci (contact.userId)}
-        {@render contactRow(contact, ci)}
-      {/each}
-
-      {#if archivedList.length > 0}
-        <button class="archived-header" onclick={() => (showArchived = !showArchived)}>
-          <Archive size={13} />
-          <span>{t('layout.archived')} ({archivedList.length})</span>
-          {#if archivedUnread > 0}
-            <span class="badge">{archivedUnread > 99 ? '99+' : archivedUnread}</span>
-          {/if}
-          <ChevronDown
-            size={14}
-            style="margin-left: auto; transform: rotate({showArchived
-              ? 0
-              : -90}deg); transition: transform 150ms ease"
-          />
-        </button>
-        {#if showArchived}
-          {#each archivedList as contact, ci (contact.userId)}
-            {@render contactRow(contact, ci)}
           {/each}
+        </div>
+      {:else if contactsState.loadFailed}
+        <div class="empty-state column" role="alert">
+          <div class="empty-glyph"><CircleAlert size={24} /></div>
+          <span>{t('layout.contactsLoadError')}</span>
+          <button class="empty-cta" onclick={() => void contactsState.load()}>
+            <RotateCcw size={14} />
+            {t('common.tryAgain')}
+          </button>
+        </div>
+      {:else if contactsState.contacts.length === 0}
+        <div class="empty-state column">
+          <div class="empty-glyph"><MessageSquare size={24} /></div>
+          <span>{t('layout.noContacts')}</span>
+          <button class="empty-cta" onclick={handleAddContact} data-tour="add-contact-empty">
+            <UserPlus size={14} />
+            {t('layout.addFirstContact')}
+          </button>
+        </div>
+      {:else}
+        {#snippet contactRow(contact: ContactResponse, ci: number)}
+          <svelte:boundary onerror={(e) => log.error('Contact row failed:', contact.userId, e)}>
+            <ContactRow
+              {contact}
+              index={ci}
+              active={currentChatId === contact.userId}
+              statusLabel={getStatusLabel(
+                contactsState.connectionStatus[contact.userId],
+                contact.userId
+              )}
+              lastMessageTs={getLastMessageTs(contact.userId)}
+              renaming={renamingId === contact.userId}
+              bind:renameValue
+              onOpen={() => {
+                if (contactMenu) return;
+                goto('/chat/' + contact.userId);
+              }}
+              onOpenMenu={(x, y, flipY) => (contactMenu = { userId: contact.userId, x, y, flipY })}
+              onCommitRename={() => void commitRename(contact.userId)}
+              onCancelRename={() => (renamingId = null)}
+            />
+            {#snippet failed()}{/snippet}
+          </svelte:boundary>
+        {/snippet}
+
+        {#each activeContacts as contact, ci (contact.userId)}
+          {@render contactRow(contact, ci)}
+        {/each}
+
+        {#if archivedList.length > 0}
+          <button class="archived-header" onclick={() => (showArchived = !showArchived)}>
+            <Archive size={13} />
+            <span>{t('layout.archived')} ({archivedList.length})</span>
+            {#if archivedUnread > 0}
+              <Badge count={archivedUnread} />
+            {/if}
+            <ChevronDown
+              size={14}
+              style="margin-left: auto; transform: rotate({showArchived
+                ? 0
+                : -90}deg); transition: transform 150ms ease"
+            />
+          </button>
+          {#if showArchived}
+            {#each archivedList as contact, ci (contact.userId)}
+              {@render contactRow(contact, ci)}
+            {/each}
+          {/if}
         {/if}
       {/if}
-    {/if}
+    </PullToSync>
   </div>
 
   <div class="sync-slot">
@@ -402,91 +272,115 @@
   </div>
 
   <div class="user-panel">
-    <button class="user-identity" onclick={handleSettings} aria-label={t('layout.openSettings')}>
+    <button
+      class="user-identity"
+      onclick={() => goto(isMobile ? '/settings?cat=account' : '/settings')}
+      aria-label={isMobile ? t('layout.openAccount') : t('layout.openSettings')}
+    >
       <div class="user-avatar">
         <Avatar name={profileState.displayName} src={profileState.avatarPath} size={36} />
         {#if totalUnread > 0}
-          <span class="badge total">{totalUnread > 99 ? '99+' : totalUnread}</span>
+          <span class="total-badge"><Badge count={totalUnread} size="sm" ring /></span>
         {/if}
       </div>
       <div class="user-info">
         <span class="user-name">{profileState.displayName}</span>
-        <span class="user-id">{profileState.peerId ? truncate(profileState.peerId, 11) : '…'}</span>
+        {#if !isMobile}
+          <span class="user-id">
+            {profileState.peerId ? truncate(profileState.peerId, 11) : '…'}
+          </span>
+        {/if}
       </div>
+      {#if isMobile}
+        <span class="user-go"><ChevronRight size={16} /></span>
+      {/if}
     </button>
 
-    <div class="self-controls">
-      <div class="ctl-grp" class:on={callState.muted}>
-        <button
-          class="ctl-tgl"
-          aria-pressed={callState.muted}
-          aria-label={callState.muted ? t('chat.call.unmute') : t('chat.call.mute')}
-          title={callState.muted ? t('chat.call.unmute') : t('chat.call.mute')}
-          onclick={() => callState.toggleMute()}
-        >
-          {#if callState.muted}<MicOff size={16} />{:else}<Mic size={16} />{/if}
-        </button>
-        {#if !isMobile}
+    {#if !isMobile}
+      <div class="self-controls">
+        <div class={['ctl-grp', { on: callState.muted }]}>
           <button
-            class="ctl-dd"
-            class:open={audioMenu === 'input'}
-            aria-label={t('chat.call.microphone')}
-            title={t('chat.call.microphone')}
-            onclick={() => toggleAudioMenu('input')}
+            class="ctl-tgl"
+            aria-pressed={callState.muted}
+            aria-label={callState.muted ? t('chat.call.unmute') : t('chat.call.mute')}
+            title={callState.muted ? t('chat.call.unmute') : t('chat.call.mute')}
+            onclick={() => callState.toggleMute()}
           >
-            <ChevronDown size={12} />
+            {#if callState.muted}<MicOff size={16} />{:else}<Mic size={16} />{/if}
           </button>
-          {#if audioMenu === 'input'}
-            {@render deviceMenu(
-              'input',
-              audioDevices?.inputs ?? [],
-              audioDevices?.selectedInput ?? null
-            )}
+          {#if !isMobile}
+            <button
+              class={['ctl-dd', { open: audioMenu === 'input' }]}
+              aria-label={t('chat.call.microphone')}
+              title={t('chat.call.microphone')}
+              onclick={() => toggleAudioMenu('input')}
+            >
+              <ChevronDown size={12} />
+            </button>
+            {#if audioMenu === 'input'}
+              {@render deviceMenu(
+                'input',
+                audioDevices?.inputs ?? [],
+                audioDevices?.selectedInput ?? null
+              )}
+            {/if}
           {/if}
-        {/if}
-      </div>
+        </div>
 
-      <div class="ctl-grp" class:on={callState.deafened}>
-        <button
-          class="ctl-tgl"
-          aria-pressed={callState.deafened}
-          aria-label={callState.deafened ? t('chat.call.undeafen') : t('chat.call.deafen')}
-          title={callState.deafened ? t('chat.call.undeafen') : t('chat.call.deafen')}
-          onclick={() => callState.toggleDeafen()}
-        >
-          {#if callState.deafened}<HeadphoneOff size={16} />{:else}<Headphones size={16} />{/if}
-        </button>
-        {#if !isMobile}
+        <div class={['ctl-grp', { on: callState.deafened }]}>
           <button
-            class="ctl-dd"
-            class:open={audioMenu === 'output'}
-            aria-label={t('chat.call.output')}
-            title={t('chat.call.output')}
-            onclick={() => toggleAudioMenu('output')}
+            class="ctl-tgl"
+            aria-pressed={callState.deafened}
+            aria-label={callState.deafened ? t('chat.call.undeafen') : t('chat.call.deafen')}
+            title={callState.deafened ? t('chat.call.undeafen') : t('chat.call.deafen')}
+            onclick={() => callState.toggleDeafen()}
           >
-            <ChevronDown size={12} />
+            {#if callState.deafened}<HeadphoneOff size={16} />{:else}<Headphones size={16} />{/if}
           </button>
-          {#if audioMenu === 'output'}
-            {@render deviceMenu(
-              'output',
-              audioDevices?.outputs ?? [],
-              audioDevices?.selectedOutput ?? null
-            )}
+          {#if !isMobile}
+            <button
+              class={['ctl-dd', { open: audioMenu === 'output' }]}
+              aria-label={t('chat.call.output')}
+              title={t('chat.call.output')}
+              onclick={() => toggleAudioMenu('output')}
+            >
+              <ChevronDown size={12} />
+            </button>
+            {#if audioMenu === 'output'}
+              {@render deviceMenu(
+                'output',
+                audioDevices?.outputs ?? [],
+                audioDevices?.selectedOutput ?? null
+              )}
+            {/if}
           {/if}
-        {/if}
+        </div>
       </div>
-    </div>
+    {/if}
   </div>
 </aside>
 
+{#snippet searchTrigger()}
+  <button class="search-trigger" onclick={onOpenCommand}>
+    <Search size={14} />
+    <span class="search-trigger-text">{t('layout.searchPlaceholder')}</span>
+    {#if !isMobile}
+      <kbd class="search-kbd">{searchHint}</kbd>
+    {/if}
+  </button>
+{/snippet}
+
 {#snippet deviceMenu(kind: 'input' | 'output', items: string[], selected: string | null)}
   <div class="ctl-menu">
-    <button class="ctl-opt" class:sel={selected === null} onclick={() => pickDevice(kind, null)}>
+    <button class={['ctl-opt', { sel: selected === null }]} onclick={() => pickDevice(kind, null)}>
       <span>{t('chat.call.systemDefault')}</span>
       {#if selected === null}<Check size={13} />{/if}
     </button>
     {#each items as name}
-      <button class="ctl-opt" class:sel={selected === name} onclick={() => pickDevice(kind, name)}>
+      <button
+        class={['ctl-opt', { sel: selected === name }]}
+        onclick={() => pickDevice(kind, name)}
+      >
         <span>{name}</span>
         {#if selected === name}<Check size={13} />{/if}
       </button>
@@ -498,96 +392,15 @@
 {/snippet}
 
 {#if contactMenu}
-  {@const menu = contactMenu}
-  <div
-    class="ctx-backdrop"
-    onclick={() => (contactMenu = null)}
-    oncontextmenu={(e) => {
-      e.preventDefault();
-      contactMenu = null;
-    }}
-    role="presentation"
-  ></div>
-  <div class="ctx-menu" style="left: {menu.x}px; top: {menu.y}px;">
-    <button
-      class="ctx-item"
-      onclick={() => {
-        pinnedConvosState.toggle(menu.userId);
-        contactMenu = null;
-      }}
-    >
-      <Pin size={14} />
-      {pinnedConvosState.has(menu.userId)
-        ? t('layout.contactMenu.unpin')
-        : t('layout.contactMenu.pin')}
-    </button>
-    {#if messagesState.unreadFor(menu.userId) > 0}
-      <button
-        class="ctx-item"
-        onclick={() => {
-          messagesState.markRead(menu.userId, true);
-          contactMenu = null;
-        }}
-      >
-        <Check size={14} />
-        {t('layout.contactMenu.markRead')}
-      </button>
-    {:else}
-      <button
-        class="ctx-item"
-        onclick={() => {
-          messagesState.markUnread(menu.userId);
-          contactMenu = null;
-        }}
-      >
-        <Mail size={14} />
-        {t('layout.contactMenu.markUnread')}
-      </button>
-    {/if}
-    <button class="ctx-item" onclick={() => startRename(menu.userId)}>
-      <Pencil size={14} />
-      {t('layout.contactMenu.rename')}
-    </button>
-    <button
-      class="ctx-item"
-      onclick={() => {
-        void contactsState
-          .setMuted(menu.userId, !contactsState.isMuted(menu.userId))
-          .catch(() => {});
-        contactMenu = null;
-      }}
-    >
-      {#if contactsState.isMuted(menu.userId)}
-        <Bell size={14} />
-        {t('layout.contactMenu.unmute')}
-      {:else}
-        <BellOff size={14} />
-        {t('layout.contactMenu.mute')}
-      {/if}
-    </button>
-    <button
-      class="ctx-item"
-      onclick={() => {
-        archivedConvosState.toggle(menu.userId);
-        contactMenu = null;
-      }}
-    >
-      <Archive size={14} />
-      {archivedConvosState.has(menu.userId)
-        ? t('layout.contactMenu.unarchive')
-        : t('layout.contactMenu.archive')}
-    </button>
-    <button class="ctx-item danger" onclick={() => handleToggleBlock(menu.userId)}>
-      <Ban size={14} />
-      {contactsState.getById(menu.userId)?.blocked
-        ? t('layout.contactMenu.unblock')
-        : t('layout.contactMenu.block')}
-    </button>
-    <button class="ctx-item danger" onclick={() => handleDeleteContact(menu.userId)}>
-      <Trash2 size={14} />
-      {t('layout.contactMenu.delete')}
-    </button>
-  </div>
+  {const menu = $derived(contactMenu)}
+  <ContextMenu
+    actions={contactActions(menu.userId, () => startRename(menu.userId))}
+    title={contactsState.getById(menu.userId)?.displayName ?? ''}
+    x={menu.x}
+    y={menu.y}
+    flipY={menu.flipY}
+    onClose={() => (contactMenu = null)}
+  />
 {/if}
 
 <style>
@@ -647,23 +460,6 @@
     gap: 2px;
   }
 
-  .icon-btn {
-    width: 34px;
-    height: 34px;
-  }
-  @media (hover: hover) {
-    .icon-btn:hover {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-    }
-  }
-  .icon-btn:active {
-    transform: scale(0.95);
-  }
-  .icon-btn.mobile-close {
-    display: none;
-  }
-
   /* Search trigger (opens command palette) */
   .search-trigger {
     display: flex;
@@ -714,6 +510,11 @@
     flex: 1;
     overflow-y: auto;
     padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+  }
+  .large-title {
+    display: none;
   }
 
   .empty-state {
@@ -830,30 +631,11 @@
     }
   }
 
-  .badge {
-    flex-shrink: 0;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: 999px;
-    background: var(--accent);
-    color: #fff;
-    font-size: var(--text-2xs);
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .badge.total {
+  .total-badge {
     position: absolute;
     top: -4px;
     right: -5px;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    font-size: 10px;
-    border: 2px solid var(--bg-secondary);
+    display: flex;
   }
 
   /* User panel */
@@ -886,6 +668,11 @@
     padding: 6px 8px 6px 12px;
     background: transparent;
     text-align: left;
+  }
+  .user-go {
+    display: flex;
+    margin-left: auto;
+    color: var(--text-muted);
   }
 
   .self-controls {
@@ -1029,40 +816,48 @@
       display: none;
     }
     .sidebar {
-      position: fixed;
-      top: 0;
-      left: 0;
-      bottom: 0;
-      width: 300px;
-      max-width: 86vw;
-      z-index: 60;
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      padding-right: var(--safe-right);
       background: var(--bg-secondary);
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
-      transform: translateX(-100%);
-      transition:
-        transform 0.26s cubic-bezier(0.4, 0, 0.2, 1),
-        box-shadow 0.26s cubic-bezier(0.4, 0, 0.2, 1);
       box-shadow: none;
     }
-    .sidebar.open,
-    .sidebar.dragging {
-      box-shadow: 4px 0 24px rgba(0, 0, 0, 0.45);
+    .user-panel {
+      padding-bottom: var(--safe-bottom);
     }
-    .sidebar.open {
-      transform: translateX(0);
+    .sidebar-header {
+      border-bottom-color: color-mix(
+        in srgb,
+        var(--border) calc(var(--collapse, 0) * 100%),
+        transparent
+      );
     }
-    .sidebar.dragging {
-      transition: none;
+    .brand {
+      opacity: var(--collapse, 0);
     }
-
-    .icon-btn.mobile-close {
-      display: flex;
+    .sidebar:not(.collapsed) .brand {
+      visibility: hidden;
     }
-
-    .icon-btn {
-      width: 38px;
-      height: 38px;
+    .contacts-list {
+      overscroll-behavior-y: none;
+    }
+    .large-title {
+      display: block;
+      padding: 2px 6px 10px;
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      transform-origin: left bottom;
+      opacity: calc(1 - var(--collapse, 0));
+      scale: calc(1 - var(--collapse, 0) * 0.12);
+    }
+    .contacts-list .search-trigger {
+      width: 100%;
+      margin: 0 0 10px;
     }
   }
 
@@ -1088,54 +883,6 @@
   @media (hover: hover) {
     .archived-header:hover {
       color: var(--text-secondary);
-    }
-  }
-
-  .ctx-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 2050;
-  }
-  .ctx-menu {
-    position: fixed;
-    z-index: 2051;
-    min-width: 184px;
-    padding: 4px;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-3);
-    animation: ctx-in 120ms cubic-bezier(0.2, 0.9, 0.3, 1.1);
-  }
-  @keyframes ctx-in {
-    from {
-      opacity: 0;
-      transform: scale(0.96);
-    }
-  }
-  .ctx-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    padding: 9px 10px;
-    border-radius: var(--radius-sm);
-    font-size: var(--text-sm);
-    color: var(--text-primary);
-    text-align: left;
-    transition: background var(--transition);
-  }
-  @media (hover: hover) {
-    .ctx-item:hover {
-      background: var(--bg-hover);
-    }
-  }
-  .ctx-item.danger {
-    color: var(--danger);
-  }
-  @media (hover: hover) {
-    .ctx-item.danger:hover {
-      background: var(--danger-dim);
     }
   }
 </style>

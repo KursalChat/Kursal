@@ -82,9 +82,7 @@
 {#if interactive}
   <div
     bind:this={wrap}
-    class="winston interactive"
-    class:hidden={!visible}
-    class:wiggling
+    class={['winston interactive', { hidden: !visible, wiggling }]}
     style={styleVars}
     onmouseleave={onLeave}
     onclick={onPoke}
@@ -99,7 +97,7 @@
     {@render body()}
   </div>
 {:else}
-  <div class="winston" class:hidden={!visible} style={styleVars} aria-hidden="true">
+  <div class={['winston', { hidden: !visible }]} style={styleVars} aria-hidden="true">
     {@render body()}
   </div>
 {/if}

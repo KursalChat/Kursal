@@ -95,6 +95,7 @@
     <div class="control">
       <Segmented
         size="sm"
+        ariaLabel={t('addContact.ltc.limits.usesLabel')}
         {disabled}
         value={usesSelected}
         options={[
@@ -131,6 +132,7 @@
     <div class="control">
       <Segmented
         size="sm"
+        ariaLabel={t('addContact.ltc.limits.expiryLabel')}
         {disabled}
         value={daysSelected}
         options={[

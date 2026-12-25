@@ -2,7 +2,9 @@
   import { onMount, untrack } from 'svelte';
   import { FileText, X } from '@lucide/svelte';
   import Spinner from '#lib/components/Spinner.svelte';
+  import Sheet from '#lib/components/Sheet.svelte';
   import { formatFileSize } from '#lib/utils/bytes.js';
+  import { isImeKey } from '#lib/utils/ime.js';
   import { t } from '#lib/i18n/index.js';
 
   interface PendingFile {
@@ -13,6 +15,7 @@
 
   interface Props {
     files: PendingFile[];
+    recipient: string;
     sending: boolean;
     maxLength: number;
     initialCaption?: string;
@@ -23,6 +26,7 @@
 
   let {
     files,
+    recipient,
     sending,
     maxLength,
     initialCaption = '',
@@ -58,15 +62,16 @@
     // Capture phase so the shortcut fires even though the dialog stops keydown
     // from bubbling. A focused button keeps its native Enter/Space activation.
     function onKey(e: KeyboardEvent) {
-      if (sending) return;
+      if (sending || isImeKey(e)) return;
       if (e.key === 'Enter') {
-        if (document.activeElement instanceof HTMLButtonElement) return;
+        const active = document.activeElement;
+        if (active instanceof HTMLButtonElement) return;
+        // Focus elsewhere in the app: this Enter is meant for something else.
+        if (active && !dialogEl?.contains(active) && !active.contains(dialogEl)) return;
         // Shift+Enter writes a newline in the caption instead of sending.
-        if (e.shiftKey && document.activeElement === captionEl) return;
+        if (e.shiftKey && active === captionEl) return;
         e.preventDefault();
         onConfirm(caption);
-      } else if (e.key === 'Escape') {
-        onCancel(caption);
       }
     }
     window.addEventListener('keydown', onKey, true);
@@ -74,33 +79,24 @@
   });
 </script>
 
-<div
-  class="file-confirm-backdrop"
-  role="presentation"
-  onclick={() => {
-    if (!sending) onCancel(caption);
-  }}
-  onkeydown={(e) => {
-    if (e.key === 'Escape' && !sending) onCancel(caption);
-  }}
+<Sheet
+  title={t('chat.fileConfirm.dialogAriaLabel')}
+  onClose={() => onCancel(caption)}
+  dismissible={!sending}
+  padding="22px 22px 18px"
+  gap="0"
+  scroll
+  z={400}
 >
-  <div
-    class="file-confirm"
-    role="dialog"
-    aria-modal="true"
-    aria-label={t('chat.fileConfirm.dialogAriaLabel')}
-    bind:this={dialogEl}
-    onclick={(e) => e.stopPropagation()}
-    onkeydown={(e) => e.stopPropagation()}
-    tabindex="-1"
-  >
+  <div class="file-confirm" bind:this={dialogEl} tabindex="-1">
     <div class="file-confirm-icon"><FileText size={28} /></div>
     <h3>
       {files.length === 1
         ? t('chat.fileConfirm.heading')
         : t('chat.fileConfirm.headingMulti', { count: files.length })}
     </h3>
-    <div class="file-confirm-list" class:single={files.length === 1}>
+    <p class="file-confirm-to">{t('chat.fileConfirm.recipient', { name: recipient })}</p>
+    <div class={['file-confirm-list', { single: files.length === 1 }]}>
       {#each files as file (file.backendPath)}
         <div class="file-row">
           <span class="f-name" title={file.filename}>{file.filename}</span>
@@ -134,7 +130,8 @@
       maxlength={maxLength}
       disabled={sending}
       placeholder={t('chat.fileConfirm.captionPlaceholder')}
-      aria-label={t('chat.fileConfirm.captionAriaLabel')}></textarea>
+      aria-label={t('chat.fileConfirm.captionAriaLabel')}
+    ></textarea>
     <div class="file-confirm-actions">
       <button class="fc-btn ghost" onclick={() => onCancel(caption)} disabled={sending}>
         {t('chat.fileConfirm.cancel')}
@@ -150,51 +147,29 @@
       </button>
     </div>
   </div>
-</div>
+</Sheet>
 
 <style>
-  .file-confirm-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(2, 6, 23, 0.65);
-    backdrop-filter: blur(6px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom))
-      max(16px, var(--safe-left));
-    z-index: 400;
-    animation: fadeIn 0.14s ease;
-  }
   .file-confirm {
-    width: min(380px, 100%);
-    max-height: 100%;
-    overflow-y: auto;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 22px 22px 18px;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 12px;
-    box-shadow: var(--glow);
-    animation: modal-pop 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-  @keyframes modal-pop {
-    from {
-      opacity: 0;
-      transform: scale(0.92) translateY(8px);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1) translateY(0);
-    }
+    outline: none;
   }
   .file-confirm h3 {
     font-size: 16px;
     font-weight: 600;
     margin: 0;
+  }
+  .file-confirm-to {
+    max-width: 100%;
+    margin: -8px 0 0;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .file-confirm-icon {
     width: 52px;
@@ -336,12 +311,12 @@
     }
   }
   .fc-btn.primary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
   }
   @media (hover: hover) {
     .fc-btn.primary:hover:not(:disabled) {
-      background: var(--accent-hover);
+      background: var(--accent-solid-hover);
     }
   }
   .fc-btn:disabled {

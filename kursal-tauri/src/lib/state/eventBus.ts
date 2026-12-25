@@ -1,4 +1,4 @@
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { onEvent, type AppEventName, type AppEvents } from '#lib/api/events.js';
 import { contactsState } from '#lib/state/contacts.svelte.js';
 import { messagesState } from '#lib/state/messages.svelte.js';
 import { networkState } from '#lib/state/network.svelte.js';
@@ -7,36 +7,14 @@ import { typingState } from '#lib/state/typing.svelte.js';
 import { offlineSyncState } from '#lib/state/offlineSync.svelte.js';
 import { updateDownloadState } from '#lib/state/updateDownload.svelte.js';
 import { winstonTips } from '#lib/state/winstonTips.svelte.js';
-import { notifications } from '#lib/state/notifications.svelte.js';
+import { messageErrors } from '#lib/state/messageErrors.svelte.js';
 import { acceptFileOffer } from '#lib/api/messages.js';
 import { notifyError, parseError } from '#lib/utils/errors.js';
 import { clearOtpSession } from '#lib/utils/otpSession.js';
 import { log } from '#lib/utils/log.js';
+import { markdownToPlain } from '#lib/utils/text.js';
 import { t } from '#lib/i18n/index.js';
-import type {
-  MessageReceivedPayload,
-  ConnectionChangedPayload,
-  NearbyRequestPayload,
-  ContactResponse,
-  ContactTerminatedPayload,
-  MessageEditedPayload,
-  MessageDeletedPayload,
-  MessageQueuedOfflinePayload,
-  MessagesReadPayload,
-  NetworkOnlinePayload,
-  OfflineBundlePublishedPayload,
-  OfflineGapSkippedPayload,
-  OfflineQueueDrainedPayload,
-  OfflineSyncPayload,
-  ReactionChangedPayload,
-  FileOfferedPayload,
-  FileReceivedPayload,
-  FileTransferFailedPayload,
-  FileTransferProgressPayload,
-  TypingIndicatorPayload,
-  UpdateDownloadProgressPayload,
-  ContactAddedPayload,
-} from '#lib/types.js';
+import type { ContactAddedPayload } from '#lib/types.js';
 
 export interface CoreListenerHooks {
   notifyIncoming: (contactId: string, senderName: string, body: string) => void;
@@ -49,12 +27,15 @@ function senderName(contactId: string): string {
 
 // Maps every core AppEvent onto its store. Returns one teardown for the lot.
 export function registerCoreListeners(hooks: CoreListenerHooks): () => void {
-  const pending: Array<Promise<UnlistenFn>> = [];
-  const on = <T>(event: string, handler: (payload: T) => void) => {
-    pending.push(listen<T>(event, (e) => handler(e.payload)));
+  const offs: Array<() => void> = [];
+  const on = <K extends AppEventName>(
+    event: K,
+    handler: (payload: AppEvents[K]) => void | Promise<void>
+  ) => {
+    offs.push(onEvent(event, handler));
   };
 
-  on<MessageReceivedPayload>('message_received', (payload) => {
+  on('message_received', (payload) => {
     payload.timestamp = payload.timestamp * 1000; // Rust gives seconds, UI expects ms
     payload.receivedTimestamp = payload.receivedTimestamp * 1000;
     contactsState.touchLastMessage(payload.contactId, payload.timestamp);
@@ -66,54 +47,59 @@ export function registerCoreListeners(hooks: CoreListenerHooks): () => void {
     if (payload.callDetails || payload.direction === 'sent') return;
     messagesState.setFirstUnread(payload.contactId, payload.id);
     if (!payload.viaOffline) contactsState.touchLastSeen(payload.contactId);
-    hooks.notifyIncoming(payload.contactId, senderName(payload.contactId), payload.content);
+    const name = senderName(payload.contactId);
+    const pin = payload.pinDetails;
+    const body = pin
+      ? t(pin.pinned ? 'chat.pin.recordPinned' : 'chat.pin.recordUnpinned', { name })
+      : markdownToPlain(payload.content);
+    hooks.notifyIncoming(payload.contactId, name, body);
   });
 
-  on<MessageReceivedPayload>('message_sent', (payload) => {
+  on('message_sent', (payload) => {
     payload.timestamp = payload.timestamp * 1000;
     payload.receivedTimestamp = payload.receivedTimestamp * 1000;
     messagesState.appendSent(payload);
     contactsState.touchLastMessage(payload.contactId, payload.timestamp);
   });
 
-  on<ConnectionChangedPayload>('connection_changed', (p) => {
+  on('connection_changed', (p) => {
     contactsState.setConnectionStatus(p.contactId, p.status);
   });
 
   // "Online" means the node has any libp2p peer: relay, bootstrap, or contact.
-  on<NetworkOnlinePayload>('network_online', (p) => {
+  on('network_online', (p) => {
     networkState.set(p.online, p.peerCount);
   });
 
   // The DHT put for these messages has already been dispatched.
-  on<OfflineBundlePublishedPayload>('offline_bundle_published', (p) => {
+  on('offline_bundle_published', (p) => {
     messagesState.markBundlePublished(p.contactId, p.messageIds);
   });
 
   // The offline retry window elapsed for these messages.
-  on<{ contactId: string; messageIds: string[] }>('message_failed', (p) => {
+  on('message_failed', (p) => {
     messagesState.markFailed(p.contactId, p.messageIds);
   });
 
   // The peer removed us, or we re-established contact. The chat stays
   // readable; only sending is closed off.
-  on<ContactTerminatedPayload>('contact_terminated', (p) => {
+  on('contact_terminated', (p) => {
     contactsState.setTerminated(p.contactId, p.terminated);
   });
 
-  on<OfflineQueueDrainedPayload>('offline_queue_drained', (p) => {
+  on('offline_queue_drained', (p) => {
     messagesState.flushPendingSync(p.contactId, p.finalizedDeletes ?? []);
   });
 
-  on<OfflineSyncPayload>('offline_sync', (p) => {
+  on('offline_sync', (p) => {
     offlineSyncState.setActive(p.active);
   });
 
-  on<OfflineGapSkippedPayload>('offline_gap_skipped', (p) => {
+  on('offline_gap_skipped', (p) => {
     messagesState.addGapNotice(p.contactId, p.counter);
   });
 
-  on<ContactAddedPayload>('contact_added', (p) => {
+  on('contact_added', (p) => {
     contactsState.upsert(p);
     hooks.onContactAdded(p);
   });
@@ -121,76 +107,44 @@ export function registerCoreListeners(hooks: CoreListenerHooks): () => void {
   // The OTP is single-use, so this session data is now dead and can be cleared.
   on('otp_consumed', () => clearOtpSession());
 
-  on<{ messageId: string; contactId: string }>('delivery_confirmed', (p) => {
+  on('delivery_confirmed', (p) => {
     messagesState.updateStatus(p.messageId, p.contactId, 'delivered');
   });
 
-  on<MessagesReadPayload>('messages_read', (p) => {
+  on('messages_read', (p) => {
     messagesState.markMessagesRead(p.contactId, p.messageIds);
   });
 
-  on<MessageQueuedOfflinePayload>('message_queued_offline', (p) => {
+  on('message_queued_offline', (p) => {
     messagesState.updateStatusIfSending(p.messageId, p.contactId, 'queued');
     winstonTips.show('offlineMessages');
   });
 
-  on<MessageEditedPayload>('message_edited', (p) => {
+  on('message_edited', (p) => {
     messagesState.updateContent(p.messageId, p.contactId, p.newContent);
   });
 
-  on<MessageDeletedPayload>('message_deleted', (p) => {
+  on('message_deleted', (p) => {
     messagesState.markDeleted(p.messageId, p.contactId);
   });
 
-  on<{ contactId: string; messageId: string; pinned: boolean }>('message_pinned', (p) => {
+  on('message_pinned', (p) => {
     messagesState.applyPinned(p.contactId, p.messageId, p.pinned);
   });
 
-  on<ReactionChangedPayload>('reaction_added', (p) => {
+  on('reaction_added', (p) => {
     messagesState.addReaction(p.messageId, p.contactId, p.emoji, p.contactId);
   });
 
-  on<ReactionChangedPayload>('reaction_removed', (p) => {
+  on('reaction_removed', (p) => {
     messagesState.removeReaction(p.messageId, p.contactId, p.emoji, p.contactId);
   });
 
-  on<ContactResponse>('contact_updated', (payload) => {
-    const existing = contactsState.getById(payload.userId);
-
-    // Saved before upsert, which mutates the Svelte 5 state object in place.
-    const oldPeerId = existing?.peerId;
-    const oldName = existing?.displayName;
-    const oldAvatar = existing?.avatarPath;
-
+  on('contact_updated', (payload) => {
     contactsState.upsert(payload);
-    if (!existing) return;
-
-    const next = contactsState.getById(payload.userId);
-    if (!next) return;
-
-    if (oldPeerId && oldPeerId !== next.peerId) {
-      notifications.push(t('layout.peerIdRotated', { name: next.displayName }), 'info');
-    }
-
-    const nameChanged = oldName && oldName !== next.displayName;
-    const avatarChanged = oldAvatar !== next.avatarPath && next.avatarPath;
-
-    if (nameChanged && avatarChanged) {
-      notifications.push(
-        t('layout.contactRenamedAndAvatar', { oldName, newName: next.displayName }),
-        'info'
-      );
-    } else if (nameChanged) {
-      notifications.push(
-        t('layout.contactRenamed', { oldName, newName: next.displayName }),
-        'info'
-      );
-    } else if (avatarChanged) {
-      notifications.push(t('layout.contactAvatarUpdated', { name: next.displayName }), 'info');
-    }
   });
 
-  on<FileOfferedPayload>('file_offered', async (payload) => {
+  on('file_offered', async (payload) => {
     messagesState.append({
       id: payload.offerId,
       contactId: payload.contactId,
@@ -200,10 +154,11 @@ export function registerCoreListeners(hooks: CoreListenerHooks): () => void {
       timestamp: Date.now(),
       receivedTimestamp: Date.now(),
       replyTo: null,
+      // The path is only set once file_received confirms the bytes landed.
       fileDetails: {
         filename: payload.filename,
         sizeBytes: payload.sizeBytes,
-        autodownloadPath: payload.autodownload,
+        autodownloadPath: null,
       },
     });
     messagesState.setFirstUnread(payload.contactId, payload.offerId);
@@ -228,50 +183,51 @@ export function registerCoreListeners(hooks: CoreListenerHooks): () => void {
     }
   });
 
-  on<FileTransferProgressPayload>('file_transfer_progress', (p) => {
+  on('file_transfer_progress', (p) => {
     if (p.bytesTransferred === 0) messagesState.clearTransferCancelled(p.transferId);
     messagesState.setTransferProgress(p.transferId, p.bytesTransferred, p.totalBytes);
   });
 
-  on<FileReceivedPayload>('file_received', (p) => {
-    // The bubble's <img> was mounted against the still-empty preallocated
-    // file, so the completed bytes only show after a forced refetch.
+  on('file_received', (p) => {
+    // A re-download lands on the same path, so the webview needs a forced refetch.
     messagesState.markMediaReady(p.contactId, p.transferId);
     messagesState.clearTransferProgress(p.transferId);
 
     // savePath is where the bytes actually landed, which beats the path
     // resolved at accept time (a retry can have changed it).
-    messagesState.setAutodownloadPath(p.transferId, p.contactId, p.savePath);
+    messagesState.setAutodownloadPath(p.transferId, p.contactId, p.savePath, p);
   });
 
-  on<FileTransferFailedPayload>('file_transfer_failed', (p) => {
-    if (p.reason === 'cancelled') messagesState.markTransferCancelled(p.transferId);
-    else messagesState.clearTransferProgress(p.transferId);
-    const message =
-      p.reason === 'cancelled'
-        ? t('fileTransfer.transferCancelled')
-        : p.reason === 'revoked'
-          ? t('fileTransfer.transferRevoked')
-          : t('fileTransfer.transferFailed');
-    notifications.push(message, 'error');
+  on('file_transfer_failed', (p) => {
+    const ref = { id: p.transferId, contactId: p.contactId };
+    if (p.reason === 'cancelled') {
+      // Already marked when the cancel came from this side.
+      const mine = messagesState.isTransferCancelled(p.transferId);
+      messagesState.markTransferCancelled(p.transferId);
+      if (!mine) messageErrors.report(ref, t('fileTransfer.transferCancelled'));
+      return;
+    }
+    messagesState.clearTransferProgress(p.transferId);
+    messageErrors.report(
+      ref,
+      p.reason === 'revoked' ? t('fileTransfer.transferRevoked') : t('fileTransfer.transferFailed')
+    );
     log.error('File transfer failed', p);
   });
 
-  on<NearbyRequestPayload>('nearby_request', (p) => {
+  on('nearby_request', (p) => {
     nearbyState.addPendingRequest(p.peerId, p.sessionName);
   });
 
-  on<TypingIndicatorPayload>('typing_indicator', (p) => {
+  on('typing_indicator', (p) => {
     typingState.set(p.contactId, p.replyTo ?? null);
   });
 
-  on<UpdateDownloadProgressPayload>('update_download_progress', (p) => {
+  on('update_download_progress', (p) => {
     updateDownloadState.setProgress(p.downloaded, p.contentLength);
   });
 
   on('update_download_finished', () => updateDownloadState.finish());
 
-  return () => {
-    void Promise.all(pending).then((fns) => fns.forEach((fn) => fn()));
-  };
+  return () => offs.forEach((off) => off());
 }

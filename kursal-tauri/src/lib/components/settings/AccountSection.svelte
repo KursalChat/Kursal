@@ -22,6 +22,7 @@
     sendTestNotification,
   } from '#lib/state/systemNotify.svelte.js';
   import { profileState } from '#lib/state/profile.svelte.js';
+  import { settingsDirty } from '#lib/state/settingsDirty.svelte.js';
   import {
     prefsState,
     type NotificationPreview,
@@ -52,6 +53,7 @@
   let displayName = $state('You');
   let avatarSrc = $state<string | null>(null);
   let pendingAvatarBytes = $state<number[] | null | undefined>(undefined);
+  let profileLoaded = $state(false);
   let savingProfile = $state(false);
   let exporting = $state(false);
   let importing = $state(false);
@@ -82,6 +84,13 @@
     displayName.trim() !== profileState.displayName.trim() || pendingAvatarBytes !== undefined
   );
 
+  $effect(() => {
+    settingsDirty.value = profileLoaded && profileDirty;
+    return () => {
+      settingsDirty.value = false;
+    };
+  });
+
   // Mirrors the backend's ProfileInfo::validate so the user sees the problem
   // before a broadcast round-trip rejects it.
   const PROFILE_ERROR_KEYS = {
@@ -104,6 +113,7 @@
     displayName = profileState.displayName;
     avatarSrc = profileState.avatarPath;
     pendingAvatarBytes = undefined;
+    profileLoaded = true;
     preview = prefsState.notificationPreview;
     dnd = { ...prefsState.dnd };
     notifPermission = await getPermission(true);
@@ -164,7 +174,7 @@
       const bytes = await exportBackup(exportPwd);
       const path = await saveDialog({
         defaultPath: 'backup.kursal',
-        filters: [{ name: 'Kursal Backup', extensions: ['kursal'] }],
+        filters: [{ name: t('settings.account.backupFileFilter'), extensions: ['kursal'] }],
       });
       if (!path) return;
       await writeFile(path, new Uint8Array(bytes));
@@ -183,7 +193,7 @@
     try {
       const picked = await openDialog({
         multiple: false,
-        filters: [{ name: 'Kursal Backup', extensions: ['kursal'] }],
+        filters: [{ name: t('settings.account.backupFileFilter'), extensions: ['kursal'] }],
       });
       if (!picked || Array.isArray(picked)) return;
       pendingImportBytes = await readFile(picked as string);
@@ -211,7 +221,6 @@
     importing = true;
     try {
       await importBackup(Array.from(pendingImportBytes), importPwd);
-      notifications.push(t('settings.account.successBackupImported'), 'success');
       resetImport();
     } catch (e) {
       notifyError(e, 'settings.account.errorImport');
@@ -338,12 +347,11 @@
         <span class="user-id-label">{t('settings.account.userIdLabel')}</span>
         <div class="user-id-actions">
           <button
-            class="icon-btn"
-            class:confirmed={copiedUserId.active}
+            class={['icon-btn', { confirmed: copiedUserId.active }]}
             onclick={copyUserId}
-            aria-label={copiedUserId.active
-              ? t('common.copied')
-              : t('settings.account.copyUserIdAriaLabel')}
+            aria-label={
+              copiedUserId.active ? t('common.copied') : t('settings.account.copyUserIdAriaLabel')
+            }
           >
             {#if copiedUserId.active}
               <Check size={13} />
@@ -444,9 +452,11 @@
 <SettingCard title={t('settings.account.notificationsCard')}>
   <SettingRow
     title={t('settings.account.systemPermissionRow')}
-    description={notifPermission
-      ? t('settings.account.permissionGranted')
-      : t('settings.account.permissionDenied')}
+    description={
+      notifPermission
+        ? t('settings.account.permissionGranted')
+        : t('settings.account.permissionDenied')
+    }
   >
     <div class="notif-perm">
       <span class="perm-dot" data-on={notifPermission}></span>
@@ -468,6 +478,7 @@
     description={t('settings.account.messagePreviewDescription')}
   >
     <Segmented
+      ariaLabel={t('settings.account.messagePreviewRow')}
       value={preview}
       options={[
         { value: 'content', label: t('settings.account.previewFull') },
@@ -555,8 +566,8 @@
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -566,7 +577,7 @@
   }
   @media (hover: hover) {
     .avatar-edit:hover {
-      background: var(--accent-hover);
+      background: var(--accent-solid-hover);
     }
   }
   .profile-fields {

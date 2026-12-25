@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import { listen } from '@tauri-apps/api/event';
+import { listenTo } from '#lib/api/events.js';
 import {
   createLtc as apiCreate,
   exportLtc as apiExport,
@@ -49,8 +49,8 @@ function createLtcState() {
   async function init() {
     if (!browser || initialized) return;
     initialized = true;
-    await listen<LtcStatus | null>('ltc_updated', (e) => {
-      status = normalize(e.payload);
+    await listenTo('ltc_updated', (p) => {
+      status = normalize(p);
     });
     await refresh();
   }

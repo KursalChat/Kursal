@@ -78,10 +78,11 @@
   });
 
   async function handleAppLockChange(value: boolean) {
-    if (value && isMobile) {
+    if (isMobile) {
+      const reason = value ? 'biometricLock.enableReason' : 'biometricLock.disableReason';
       try {
         const { authenticate } = await import('@tauri-apps/plugin-biometric');
-        await authenticate(t('biometricLock.enableReason'), {
+        await authenticate(t(reason), {
           allowDeviceCredential: true,
           cancelTitle: t('biometricLock.cancelTitle'),
           fallbackTitle: t('biometricLock.fallbackTitle'),
@@ -90,7 +91,10 @@
           confirmationRequired: false,
         });
       } catch (e) {
-        notifications.push(t('settings.privacy.errorAppLockEnable'), 'error');
+        notifications.push(
+          t(value ? 'settings.privacy.errorAppLockEnable' : 'settings.privacy.errorAppLockDisable'),
+          'error'
+        );
         return;
       }
     }
@@ -214,23 +218,29 @@
     });
     if (!second) return;
     deleting = true;
+    // The app quits before the call returns, so storage has to go first. It is
+    // put back if the wipe fails, or the next launch would skip the app lock.
+    const local = { ...localStorage };
+    const session = { ...sessionStorage };
     try {
       localStorage.clear();
       sessionStorage.clear();
       await deleteAllLocalData();
     } catch (e) {
+      Object.assign(localStorage, local);
+      Object.assign(sessionStorage, session);
       notifyError(e);
       deleting = false;
     }
   }
 
-  const intervals: { value: PeerRotationInterval; label: string }[] = [
+  const intervals = $derived<{ value: PeerRotationInterval; label: string }[]>([
     { value: '6h', label: '6h' },
     { value: '12h', label: '12h' },
     { value: '30h', label: '30h' },
     { value: '7d', label: '7d' },
-    { value: 'manual', label: 'Manual' },
-  ];
+    { value: 'manual', label: t('settings.privacy.rotationManual') },
+  ]);
 
   const clearOptions = $derived([
     { value: '*', label: t('settings.privacy.allContacts') },
@@ -253,12 +263,11 @@
         <span class="peer-id-label">{t('settings.privacy.peerIdLabel')}</span>
         <div class="peer-id-actions">
           <button
-            class="icon-btn"
-            class:confirmed={copiedPeerId.active}
+            class={['icon-btn', { confirmed: copiedPeerId.active }]}
             onclick={copyPeerId}
-            aria-label={copiedPeerId.active
-              ? t('common.copied')
-              : t('settings.privacy.copyPeerIdAriaLabel')}
+            aria-label={
+              copiedPeerId.active ? t('common.copied') : t('settings.privacy.copyPeerIdAriaLabel')
+            }
           >
             {#if copiedPeerId.active}
               <Check size={13} />
@@ -277,11 +286,14 @@
   {/if}
   <SettingRow
     title={t('settings.privacy.autoRotationRow')}
-    description={ltcAtRisk
-      ? t('settings.privacy.autoRotationDescriptionLtc')
-      : t('settings.privacy.autoRotationDescription')}
+    description={
+      ltcAtRisk
+        ? t('settings.privacy.autoRotationDescriptionLtc')
+        : t('settings.privacy.autoRotationDescription')
+    }
   >
     <Segmented
+      ariaLabel={t('settings.privacy.autoRotationRow')}
       value={rotationInterval}
       options={intervals}
       onchange={handleIntervalChange}
@@ -361,6 +373,7 @@
     description={t('settings.privacy.clearTargetDescription')}
   >
     <Select
+      ariaLabel={t('settings.privacy.clearTargetRow')}
       value={clearTarget}
       options={clearOptions}
       onchange={(v) => (clearTarget = v)}

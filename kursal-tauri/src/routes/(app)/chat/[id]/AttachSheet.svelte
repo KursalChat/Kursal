@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Image, Camera, Paperclip } from '@lucide/svelte';
   import { t } from '#lib/i18n/index.js';
-  import { trapFocus } from '#lib/utils/focusTrap.js';
+  import Sheet from '#lib/components/Sheet.svelte';
   import { OS } from '#lib/api/window.js';
   import type { PickerMode } from '#lib/utils/file-transfer-paths.js';
 
@@ -32,28 +32,14 @@
   }
 </script>
 
-<div
-  class="sheet-backdrop"
-  onclick={onClose}
-  onkeydown={(e) => {
-    if (e.key === 'Escape') onClose();
-  }}
-  role="button"
-  tabindex="-1"
-  aria-label={t('chat.attach.backdropAriaLabel')}
-></div>
-<div
-  class="attach-sheet"
-  role="dialog"
-  aria-modal="true"
-  aria-label={t('chat.attach.dialogAriaLabel')}
-  tabindex="-1"
-  use:trapFocus
-  onkeydown={(e) => {
-    if (e.key === 'Escape') onClose();
-  }}
+<Sheet
+  mode="sheet"
+  title={t('chat.attach.dialogAriaLabel')}
+  {onClose}
+  padding="22px max(10px, var(--safe-right)) 8px max(10px, var(--safe-left))"
+  gap="0"
+  z={300}
 >
-  <div class="sheet-handle"></div>
   <div class="sheet-actions">
     <button
       class="sheet-row"
@@ -94,37 +80,9 @@
     capture="environment"
     onchange={onFilesChange}
   />
-</div>
+</Sheet>
 
 <style>
-  .sheet-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 300;
-    animation: fadeIn 0.15s ease;
-  }
-  .attach-sheet {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    background: var(--bg-secondary);
-    border-top: 1px solid var(--border);
-    border-radius: var(--radius-md) var(--radius-md) 0 0;
-    padding: 8px max(10px, var(--safe-right)) max(16px, var(--safe-bottom))
-      max(10px, var(--safe-left));
-    z-index: 310;
-    animation: sheetUp 0.22s cubic-bezier(0.3, 0, 0.2, 1);
-    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.4);
-  }
-  .sheet-handle {
-    width: 36px;
-    height: 4px;
-    background: rgba(148, 163, 184, 0.3);
-    border-radius: 4px;
-    margin: 6px auto 12px;
-  }
   .sheet-actions {
     display: flex;
     flex-direction: column;

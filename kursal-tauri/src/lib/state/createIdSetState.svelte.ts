@@ -1,7 +1,7 @@
 import { browser } from '$app/env';
 import { getUiState, setUiState } from '#lib/api/settings.js';
 
-function parseIds(raw: string | null): string[] {
+export function parseIds(raw: string | null): string[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);

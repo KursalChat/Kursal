@@ -1,208 +1,71 @@
 <script lang="ts">
-  import {
-    Reply,
-    Copy,
-    Forward,
-    Pencil,
-    Pin,
-    Trash2,
-    RotateCw,
-    Smile,
-    FileText,
-    Download,
-    Check,
-    CheckCheck,
-    CloudUpload,
-    CloudDownload,
-    CircleAlert,
-    FolderOpen,
-    Share,
-    X,
-    Clock,
-    History,
-    Ellipsis,
-    ChevronDown,
-    ChevronUp,
-    Mail,
-  } from '@lucide/svelte';
+  import { Reply, Pin, Clock, CloudDownload, Check, CircleAlert, History } from '@lucide/svelte';
   import { fade } from 'svelte/transition';
   import { t } from '#lib/i18n/index.js';
-  import Spinner from '#lib/components/Spinner.svelte';
-  import { readInsets } from '#lib/utils/android-insets.js';
-  import { portal } from '#lib/utils/portal.js';
-  import { dismissable } from '#lib/utils/dismiss.js';
-  import { clamp } from '#lib/utils/geometry.js';
+  import { messagesState } from '#lib/state/messages.svelte.js';
+  import { messageErrors } from '#lib/state/messageErrors.svelte.js';
+  import { prefsState } from '#lib/state/prefs.svelte.js';
+  import { viewport } from '#lib/state/viewport.svelte.js';
+  import { longPress, swipe, type SwipeMove, type SwipeRelease } from '#lib/utils/gestures.js';
+  import { impact, select } from '#lib/utils/haptics.js';
+  import { formatTime } from '#lib/utils/dateFormat.svelte.js';
   import type { MessageResponse } from '#lib/types.js';
-  import { formatFullTimestamp, formatTime } from '#lib/utils/dateFormat.svelte.js';
-  import MessageAttachment from './MessageAttachment.svelte';
-  import {
-    receivedLabel,
-    getMessagePreview,
-    renderMarkdown,
-    highlightTerm,
-    isMessageActionable,
-  } from './chat-utils';
-
-  interface Reaction {
-    emoji: string;
-    userIds: string[];
-  }
-
-  interface Props {
-    msg: MessageResponse;
-    repliedMessage: MessageResponse | null;
-    reactions: Reaction[];
-    syncPending?: boolean;
-    syncPendingDelete?: boolean;
-    userId: string;
-    peerName: string;
-    layout: 'bubble' | 'flat';
-    isFirst: boolean;
-    isLast: boolean;
-    animateIn: boolean;
-    isCoarsePointer: boolean;
-    hovered: boolean;
-    emojiOpen: boolean;
-    searchTerm?: string;
-    swipeDx: number;
-    fileOfferState: 'idle' | 'accepting' | 'accepted' | undefined;
-    flashed: boolean;
-    transferPercent: number;
-    transferInProgress: boolean;
-    transferDone: boolean;
-    mediaVersion: number;
-    canMarkUnread: boolean;
-    onHoverEnter: () => void;
-    onHoverLeave: () => void;
-    onTouchStart: (e: TouchEvent) => void;
-    onTouchMove: (e: TouchEvent) => void;
-    onTouchEnd: () => void;
-    onTouchCancel: () => void;
-    onContextMenu: (e: MouseEvent) => void;
-    onReplyRefClick: (replyToId: string) => void;
-    onAcceptFile: () => void;
-    onCancelFile: () => void;
-    onSaveToDevice: () => void;
-    onToggleReact: (emoji: string) => void;
-    onStartReply: () => void;
-    onCopy: () => void;
-    onStartEdit: () => void;
-    onTogglePin: () => void;
-    onMarkUnread: () => void;
-    onForward: () => void;
-    onDelete: (skipConfirmation?: boolean) => void;
-    onDeleteLocal: (skipConfirmation?: boolean) => void;
-    onRetry: () => void;
-    onToggleEmojiPicker: (rect: DOMRect | null) => void;
-    onOpenMedia: (path: string, kind: 'image' | 'video', filename: string) => void;
-    onMediaResize: () => void;
-  }
+  import BubbleBody from './BubbleBody.svelte';
+  import BubbleMeta from './BubbleMeta.svelte';
+  import BubbleReactions from './BubbleReactions.svelte';
+  import BubbleToolbar from './BubbleToolbar.svelte';
+  import BubbleInlineActions from './BubbleInlineActions.svelte';
+  import ReplyQuote from './ReplyQuote.svelte';
+  import { receivedLabel, isMessageActionable } from './chat-utils';
+  import { getChatContext } from './chatContext.svelte';
+  import { toggleReaction } from './messageOps';
 
   let {
     msg,
-    repliedMessage,
-    reactions,
-    syncPending = false,
-    syncPendingDelete = false,
-    userId,
-    peerName,
     layout,
     isFirst,
     isLast,
-    animateIn,
-    isCoarsePointer,
-    hovered,
-    emojiOpen,
-    searchTerm = '',
-    swipeDx,
-    fileOfferState,
-    flashed,
-    transferPercent,
-    transferInProgress,
-    transferDone,
-    mediaVersion,
-    canMarkUnread,
-    onHoverEnter,
-    onHoverLeave,
-    onTouchStart,
-    onTouchMove,
-    onTouchEnd,
-    onTouchCancel,
-    onContextMenu,
-    onReplyRefClick,
-    onAcceptFile,
-    onCancelFile,
-    onSaveToDevice,
-    onToggleReact,
-    onStartReply,
-    onCopy,
-    onStartEdit,
-    onTogglePin,
-    onMarkUnread,
-    onForward,
-    onDelete,
-    onDeleteLocal,
-    onRetry,
-    onToggleEmojiPicker,
-    onOpenMedia,
-    onMediaResize,
-  }: Props = $props();
+  }: {
+    msg: MessageResponse;
+    layout: 'bubble' | 'flat';
+    isFirst: boolean;
+    isLast: boolean;
+  } = $props();
 
-  // Long messages render clamped so a wall of text can't blow up the list.
-  // Tracked by id so a recycled component never inherits another expansion.
-  const FOLD_THRESHOLD = 1000;
-  let expandedId = $state<string | null>(null);
-  const expanded = $derived(expandedId === msg.id);
+  const chat = getChatContext();
+  const { ui, composer, scroll } = chat;
 
-  let menuOpen = $state(false);
-  let menuUp = $state(false);
-  let menuStyle = $state('');
-  let menuEl = $state<HTMLElement | null>(null);
-  let moreBtn = $state<HTMLElement | null>(null);
+  const touch = $derived(viewport.touch);
+  const syncPending = $derived(messagesState.isPendingSync(msg.contactId, msg.id));
+  const syncPendingDelete = $derived(messagesState.isPendingSyncDelete(msg.contactId, msg.id));
+  const animateIn = $derived(msg.timestamp >= ui.openedAt);
+  const hovered = $derived(ui.hoveredId === msg.id);
+  const emojiOpen = $derived(ui.emoji?.msgId === msg.id);
+  const menuOpen = $derived(ui.menu?.msgId === msg.id);
+  const flashed = $derived(chat.flash.has(msg.id));
+  const error = $derived(messageErrors.get(msg.id));
+
   let rowEl = $state<HTMLElement | null>(null);
+  let bubbleEl = $state<HTMLElement | null>(null);
 
   // In-flight and undelivered messages have nothing actionable yet.
   const actionsAvailable = $derived(isMessageActionable(msg.status));
 
-  const MENU_W = 180;
-  const MENU_H = 290;
-
-  // Anchors by `right` so it lines up with the menu's top-right transform-origin.
-  // Drops below `bottom`, or flips above `top` when there isn't room underneath.
-  function positionMenu(left: number, bottom: number, top: number = bottom) {
-    const margin = 8;
-    const safe = readInsets();
-    const maxLeft = window.innerWidth - safe.right - MENU_W - margin;
-    const clampedLeft = clamp(left, safe.left + margin, maxLeft);
-    const right = Math.round(window.innerWidth - clampedLeft - MENU_W);
-    menuUp = window.innerHeight - safe.bottom - bottom < MENU_H;
-    const above = Math.round(window.innerHeight - top + 6);
-    menuStyle = menuUp
-      ? `right:${right}px; bottom:${Math.max(safe.bottom + margin, above)}px; top:auto;`
-      : `right:${right}px; top:${Math.max(safe.top + margin, Math.round(bottom + 6))}px;`;
+  function hoverIn() {
+    if (layout !== 'flat') ui.hoveredId = msg.id;
   }
 
-  function toggleMenu(e: MouseEvent) {
-    e.stopPropagation();
-    if (!menuOpen && moreBtn) {
-      const rect = moreBtn.getBoundingClientRect();
-      positionMenu(rect.right - MENU_W, rect.bottom, rect.top);
-    }
-    menuOpen = !menuOpen;
+  function hoverOut() {
+    if (layout !== 'flat') ui.hoveredId = null;
   }
 
-  // The action sheet is the touch affordance. A mouse right-click gets the same
-  // menu the "..." button opens, placed at the cursor.
+  // A touch device fires its own contextmenu after the long press already opened the menu.
   function handleContextMenu(e: MouseEvent) {
-    if (isCoarsePointer) {
-      onContextMenu(e);
-      return;
-    }
     if (!actionsAvailable) return;
     e.preventDefault();
+    if (touch && ui.menu) return;
     clearRowSelection();
-    positionMenu(e.clientX, e.clientY);
-    menuOpen = true;
+    ui.openMenu(msg, { x: e.clientX, y: e.clientY });
   }
 
   // Fallback for engines that select before the press default is dropped.
@@ -218,72 +81,87 @@
     if (e.button === 2 || (e.button === 0 && e.ctrlKey)) e.preventDefault();
   }
 
-  function runAction(fn: (skipConfirmation?: boolean) => void, e: MouseEvent | PointerEvent) {
-    fn(e.shiftKey);
-    menuOpen = false;
+  // Bubbles are swiped inward, away from the edge they hang off: sent bubbles
+  // sit right so they travel left. Flat layout keeps the single rightward direction.
+  const swipeDir = $derived(layout !== 'flat' && msg.direction === 'sent' ? -1 : 1);
+  const SWIPE_MAX = 80;
+  const SWIPE_COMMIT = 60;
+  let swipeDx = $state(0);
+
+  function onSwipeMove({ dx, dy }: SwipeMove) {
+    const travel = dx * swipeDir;
+    const next = travel > 0 && Math.abs(dy) < 30 ? Math.min(travel, SWIPE_MAX) * swipeDir : 0;
+    if (Math.abs(next) >= SWIPE_COMMIT !== Math.abs(swipeDx) >= SWIPE_COMMIT) void select();
+    swipeDx = next;
   }
 
-  // Menu items act on press
-  function activate(fn: (skipConfirmation?: boolean) => void) {
-    return {
-      onpointerdown: (e: PointerEvent) => {
-        if (e.pointerType !== 'mouse' || e.button !== 0) return;
-        e.preventDefault();
-        e.stopPropagation();
-        runAction(fn, e);
-      },
-      onclick: (e: MouseEvent) => {
-        e.stopPropagation();
-        runAction(fn, e);
-      },
-    };
+  // A quick flick commits early, so replying never needs the full drag. A drag
+  // past the threshold already buzzed on the way.
+  function onSwipeEnd({ vx }: SwipeRelease) {
+    const travel = swipeDx * swipeDir;
+    swipeDx = 0;
+    if (travel >= SWIPE_COMMIT || (travel > 24 && vx * swipeDir > 0.5)) {
+      if (travel < SWIPE_COMMIT) void impact('medium');
+      composer.startReply(msg);
+    }
   }
 
-  // The menu mirrors the toolbar's quick actions, so "React" has to hand the
-  // picker an anchor: the "..." button, since the menu itself is closing.
-  function openPickerFromMenu() {
-    const rect = moreBtn?.getBoundingClientRect() ?? null;
-    onToggleEmojiPicker(rect);
-  }
-
-  function reactedByLabel(userIds: string[]): string {
-    return userIds.map((id) => (id === userId ? t('chat.conversation.you') : peerName)).join(', ');
-  }
-
-  // Bounds the chip row so a peer spamming distinct emoji can't grow the message
-  // unboundedly. Display-only; the queued reactions still exist in the backend.
-  const MAX_VISIBLE_REACTIONS = 20;
-  const visibleReactions = $derived(reactions.slice(0, MAX_VISIBLE_REACTIONS));
-  const hiddenReactionCount = $derived(Math.max(0, reactions.length - MAX_VISIBLE_REACTIONS));
-
-  const DOUBLE_TAP_REACTION = '❤️';
+  const TAP_SLOP = 10;
   let lastTap = 0;
+  let tapStart: Touch | null = null;
 
   function canReact() {
     return msg.status !== 'sending' && msg.status !== 'failed' && msg.status !== 'queued';
   }
 
-  function onBubbleDblClick() {
-    if (msg.fileDetails) return;
-    if (canReact()) onToggleReact(DOUBLE_TAP_REACTION);
+  function onBubbleTouchStart(e: TouchEvent) {
+    tapStart = e.touches.length === 1 ? e.touches[0] : null;
   }
 
-  function onBubbleTouchEndReact() {
-    if (msg.fileDetails) return;
+  function isTap(e: TouchEvent): boolean {
+    const end = e.changedTouches[0];
+    if (!tapStart || !end) return false;
+    if ((e.target as Element).closest('a, button, .spoiler')) return false;
+    return Math.hypot(end.clientX - tapStart.clientX, end.clientY - tapStart.clientY) < TAP_SLOP;
+  }
+
+  function onBubbleTouchEnd(e: TouchEvent) {
+    const { enabled, emoji } = prefsState.doubleTap;
+    if (!touch || !enabled || msg.fileDetails) return;
+    if (!isTap(e)) {
+      lastTap = 0;
+      return;
+    }
     const now = Date.now();
     if (now - lastTap < 300 && canReact()) {
-      onToggleReact(DOUBLE_TAP_REACTION);
+      void toggleReaction(msg, emoji);
       lastTap = 0;
     } else {
       lastTap = now;
     }
   }
 
-  // Sent messages in a non-terminal state (sending / queued / failed) always
-  // show their meta row so the lifecycle icon is visible: independent of the
-  // hover/last logic that controls it for delivered messages.
+  function onBubbleKeydown(e: KeyboardEvent) {
+    // Links and buttons inside the bubble answer Enter themselves.
+    if (e.key !== 'Enter' || e.target !== e.currentTarget || !actionsAvailable) return;
+    e.preventDefault();
+    openMenuAtBubble();
+  }
+
+  function openMenuAtBubble() {
+    const r = bubbleEl?.getBoundingClientRect();
+    if (!r) return;
+    ui.openMenu(msg, {
+      x: msg.direction === 'sent' ? r.right : r.left,
+      y: r.bottom,
+      flipY: r.top,
+      align: msg.direction === 'sent' ? 'end' : 'start',
+    });
+  }
+
   const receivedAt = $derived(receivedLabel(msg));
 
+  // Unfinished sends keep their status icon, not only the group's last message.
   const showMetaAlways = $derived(
     msg.direction === 'sent' &&
       (msg.status === 'sending' ||
@@ -291,91 +169,107 @@
         msg.status === 'queued_in_dht' ||
         msg.status === 'failed')
   );
+
+  let fullBleed = $state(false);
+  const media = $derived(!!msg.fileDetails && fullBleed);
+  const viaOffline = $derived(msg.direction === 'received' && msg.viaOffline);
+  const metaVariant = $derived(
+    media && !viaOffline ? 'overlay' : msg.fileDetails ? 'inline' : 'corner'
+  );
+
+  const showMeta = $derived(layout !== 'flat' && (isLast || showMetaAlways || !!receivedAt));
+  // A CSS string the spacer renders invisibly, so it is exactly as wide as the time.
+  const metaText = $derived(
+    showMeta && !msg.fileDetails ? JSON.stringify(formatTime(msg.timestamp)) : null
+  );
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
-  class="msg-row"
+  class={['msg-row', msg.direction, { first: isFirst, last: isLast, hovered }]}
   bind:this={rowEl}
-  class:first={isFirst}
-  class:last={isLast}
-  class:hovered
-  class:sent={msg.direction === 'sent'}
-  class:received={msg.direction === 'received'}
   role="group"
   data-layout={layout}
   data-msg-id={msg.id}
-  onmouseenter={onHoverEnter}
-  onmouseleave={onHoverLeave}
-  onfocusin={onHoverEnter}
+  onmouseenter={hoverIn}
+  onmouseleave={hoverOut}
+  onfocusin={hoverIn}
   onfocusout={(e) => {
-    if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) onHoverLeave();
+    if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) hoverOut();
   }}
-  ontouchstart={onTouchStart}
-  ontouchmove={onTouchMove}
-  ontouchend={onTouchEnd}
-  ontouchcancel={onTouchCancel}
   onmousedown={suppressRightPress}
   oncontextmenu={handleContextMenu}
+  {@attach swipe(() => ({
+    enabled: touch && actionsAvailable,
+    onMove: onSwipeMove,
+    onEnd: onSwipeEnd,
+  }))}
+  {@attach longPress(() => ({
+    enabled: touch && msg.status !== 'sending' && msg.status !== 'failed',
+    onPress: (at) => ui.openMenu(msg, at),
+  }))}
 >
   {#if swipeDx !== 0}
-    <div class="swipe-reply-indicator" style="opacity: {Math.min(Math.abs(swipeDx) / 60, 1)}">
+    {const reach = $derived(Math.min(Math.abs(swipeDx) / SWIPE_COMMIT, 1))}
+    <div
+      class={['swipe-reply-indicator', { armed: reach === 1 }]}
+      style="opacity: {reach}; scale: {0.6 + reach * 0.4};"
+    >
       <Reply size={16} />
     </div>
   {/if}
 
   {#if msg.replyTo}
     <button
-      class="reply-ref"
-      class:sent={msg.direction === 'sent'}
-      onclick={() => msg.replyTo && onReplyRefClick(msg.replyTo)}
+      class={['reply-ref', { sent: msg.direction === 'sent' }]}
+      onclick={() => msg.replyTo && void scroll.jumpToMessage(msg.replyTo)}
       style="transform: translateX({swipeDx}px); transition: {swipeDx !== 0
         ? 'none'
-        : 'transform 0.18s ease'};"
+        : 'transform var(--dur-base) var(--ease-spring)'};"
     >
-      <span class="reply-label">{t('chat.bubble.replyLabel')}</span>
-      <span class="reply-text">
-        {repliedMessage
-          ? getMessagePreview(repliedMessage.content)
-          : t('chat.bubble.replyFallback')}
-      </span>
+      <ReplyQuote {msg} />
     </button>
   {/if}
 
-  <div class="bubble-row" class:sent={msg.direction === 'sent'}>
-    <div class="bubble-anchor" class:sent={msg.direction === 'sent'}>
+  <div class={['bubble-row', { sent: msg.direction === 'sent' }]}>
+    <div class={['bubble-anchor', { sent: msg.direction === 'sent' }]}>
+      <!-- A button here would hide the links and players inside from screen readers. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
-        class="bubble"
-        class:animate-in={animateIn}
-        class:sent={msg.direction === 'sent'}
-        class:has-file={!!msg.fileDetails}
-        class:failed={msg.status === 'failed'}
-        class:queued={msg.status === 'queued' || msg.status === 'queued_in_dht'}
-        class:in-dht={msg.status === 'queued_in_dht'}
-        class:sending={msg.status === 'sending'}
-        class:has-reply={!!msg.replyTo}
-        class:sync-deleting={syncPendingDelete}
-        role="button"
+        bind:this={bubbleEl}
+        class={[
+          'bubble',
+          {
+            'animate-in': animateIn,
+            sent: msg.direction === 'sent',
+            'has-file': msg.fileDetails,
+            media,
+            failed: msg.status === 'failed',
+            queued: msg.status === 'queued' || msg.status === 'queued_in_dht',
+            'in-dht': msg.status === 'queued_in_dht',
+            sending: msg.status === 'sending',
+            'has-reply': msg.replyTo,
+            'sync-deleting': syncPendingDelete,
+            'meta-end': metaText !== null,
+            'via-offline': viaOffline,
+          },
+        ]}
+        role="group"
         tabindex="0"
         style="transform: translateX({swipeDx}px); transition: {swipeDx !== 0
           ? 'none'
-          : 'transform 0.18s ease, background 0.15s ease'};"
-        ondblclick={onBubbleDblClick}
-        onkeydown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            onBubbleDblClick();
-          }
-        }}
-        ontouchend={onBubbleTouchEndReact}
+          : 'transform var(--dur-base) var(--ease-spring), scale var(--dur-base) var(--ease-spring), background 0.15s ease'};"
+        style:--meta-text={metaText}
+        onkeydown={onBubbleKeydown}
+        ontouchstart={onBubbleTouchStart}
+        ontouchend={onBubbleTouchEnd}
       >
         {#if syncPending}
           <span
-            class="sync-flag"
-            class:deleting={syncPendingDelete}
-            title={syncPendingDelete
-              ? t('chat.bubble.pendingDeleteSync')
-              : t('chat.bubble.pendingSync')}
+            class={['sync-flag', { deleting: syncPendingDelete }]}
+            title={
+              syncPendingDelete ? t('chat.bubble.pendingDeleteSync') : t('chat.bubble.pendingSync')
+            }
           >
             <Clock size={10} />
           </span>
@@ -383,289 +277,58 @@
         {#if msg.pinned}
           <span class="pin-flag" title={t('chat.bubble.pinnedLabel')}><Pin size={10} /></span>
         {/if}
-        <div class="msg-content" class:selectable={!isCoarsePointer}>
-          {#if msg.fileDetails}
-            <MessageAttachment
-              {msg}
-              {mediaVersion}
-              {fileOfferState}
-              {transferPercent}
-              {transferInProgress}
-              {transferDone}
-              {onAcceptFile}
-              {onCancelFile}
-              {onSaveToDevice}
-              {onOpenMedia}
-              {onMediaResize}
-            />
-          {:else}
-            <!-- never fold during search: a match could sit below the cut -->
-            {@const foldable = msg.content.length > FOLD_THRESHOLD && !searchTerm}
-            <div class="msg-body" class:folded={foldable && !expanded}>
-              {@html searchTerm
-                ? highlightTerm(renderMarkdown(msg.content, msg.edited), searchTerm)
-                : renderMarkdown(msg.content, msg.edited)}
-            </div>
-            {#if foldable}
-              <button
-                class="fold-toggle"
-                onclick={(e) => {
-                  e.stopPropagation();
-                  expandedId = expanded ? null : msg.id;
-                }}
-              >
-                {#if expanded}
-                  <ChevronUp size={12} />{t('chat.bubble.showLess')}
-                {:else}
-                  <ChevronDown size={12} />{t('chat.bubble.showMore')}
-                {/if}
-              </button>
-            {/if}
-          {/if}
-        </div>
+        <BubbleBody {msg} selectable={!touch} bind:fullBleed />
 
-        {#if msg.direction === 'received' && msg.viaOffline}
+        {#if viaOffline}
           <span class="offline-recv" title={t('chat.bubble.deliveredOfflineHint')}>
             <CloudDownload size={11} />
             {t('chat.bubble.deliveredOffline')}
           </span>
         {/if}
+
+        {#if showMeta}
+          <BubbleMeta {msg} variant={metaVariant} />
+        {/if}
       </div>
 
-      {#if reactions.length > 0}
-        <div class="reactions" class:sent={msg.direction === 'sent'}>
-          {#each visibleReactions as reaction (reaction.emoji)}
-            <button
-              class="reaction-chip"
-              class:mine={reaction.userIds.includes(userId)}
-              disabled={!canReact()}
-              aria-pressed={reaction.userIds.includes(userId)}
-              title={reactedByLabel(reaction.userIds)}
-              aria-label={t('chat.bubble.reactionLabel', {
-                emoji: reaction.emoji,
-                count: reaction.userIds.length,
-              })}
-              onclick={() => onToggleReact(reaction.emoji)}
-            >
-              <span class="rem">{reaction.emoji}</span>
-              {#if reaction.userIds.length > 1}
-                <span class="rcount">{reaction.userIds.length}</span>
-              {/if}
-            </button>
-          {/each}
-          {#if hiddenReactionCount > 0}
-            <span
-              class="reaction-chip overflow"
-              title={t('chat.bubble.reactionOverflow', { count: hiddenReactionCount })}
-            >
-              <span class="rcount">+{hiddenReactionCount}</span>
-            </span>
-          {/if}
-        </div>
+      {#if touch && actionsAvailable}
+        <button class="sr-only" tabindex="-1" onclick={openMenuAtBubble}>
+          {t('chat.bubble.actionMore')}
+        </button>
       {/if}
 
-      {#if isLast || showMetaAlways || layout === 'flat' || receivedAt}
-        <div class="msg-meta" class:always-visible={showMetaAlways || !!receivedAt}>
-          <span class="msg-time" title={formatFullTimestamp(msg.timestamp)}>
-            {formatTime(msg.timestamp)}
-          </span>
-          {#if receivedAt}
-            <span
-              class="msg-received-at"
-              aria-label={t('chat.bubble.receivedAtLabel', { time: receivedAt })}
-            >
-              <History size={10} />
-              {receivedAt}
-            </span>
-          {/if}
-          {#if msg.direction === 'sent'}
-            {#if msg.status === 'sending'}
-              <span class="msg-status sending" aria-label={t('chat.bubble.statusSending')}>
-                <Spinner size={11} color="currentColor" />
-              </span>
-            {:else if msg.status === 'queued'}
-              <span class="msg-status queued" aria-label={t('chat.bubble.statusQueued')}>
-                <CloudUpload size={12} />
-              </span>
-            {:else if msg.status === 'queued_in_dht'}
-              <span class="msg-status queued in-dht" aria-label={t('chat.bubble.statusUploaded')}>
-                <CloudUpload size={12} />
-              </span>
-            {:else if msg.status === 'delivered'}
-              <span class="msg-status delivered" aria-label={t('chat.bubble.statusSent')}>
-                <Check size={12} />
-              </span>
-            {:else if msg.status === 'offline_delivered'}
-              <span
-                class="msg-status offline-delivered"
-                aria-label={t('chat.bubble.statusSentOffline')}
-              >
-                <CheckCheck size={12} />
-              </span>
-            {:else if msg.status === 'read'}
-              <span class="msg-status read" aria-label={t('chat.bubble.statusRead')}>
-                <CheckCheck size={12} />
-              </span>
-            {:else if msg.status === 'failed'}
-              <span
-                class="msg-status failed"
-                aria-label={t('chat.bubble.statusFailed')}
-                title={t('chat.bubble.failedHint')}
-              >
-                <CircleAlert size={12} />
-              </span>
-            {/if}
-          {/if}
-        </div>
+      <BubbleReactions {msg} disabled={!canReact()} />
+
+      {#if error}
+        <span class="msg-error" role="alert" transition:fade={{ duration: 150 }}>
+          <CircleAlert size={11} />
+          {error}
+        </span>
       {/if}
-      {#if !isCoarsePointer && (hovered || emojiOpen || menuOpen) && actionsAvailable}
-        <div class="msg-actions" class:sent={msg.direction === 'sent'}>
-          <button
-            class="act-btn"
-            class:active={emojiOpen}
-            title={t('chat.bubble.actionReact')}
-            aria-label={t('chat.bubble.actionReact')}
-            onmousedown={(e) => e.stopPropagation()}
-            onclick={(e) =>
-              onToggleEmojiPicker((e.currentTarget as HTMLElement).getBoundingClientRect())}
-          >
-            <Smile size={15} />
-          </button>
-          <button
-            class="act-btn"
-            title={t('chat.bubble.actionReply')}
-            aria-label={t('chat.bubble.actionReply')}
-            onclick={onStartReply}
-          >
-            <Reply size={15} />
-          </button>
-          {#if msg.direction === 'sent' && !msg.fileDetails}
-            <button
-              class="act-btn"
-              title={t('chat.bubble.actionEdit')}
-              aria-label={t('chat.bubble.actionEdit')}
-              onclick={onStartEdit}
-            >
-              <Pencil size={15} />
-            </button>
-          {/if}
-          <div class="act-more">
-            <button
-              bind:this={moreBtn}
-              class="act-btn"
-              class:active={menuOpen}
-              title={t('chat.bubble.actionMore')}
-              aria-label={t('chat.bubble.actionMore')}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              onmousedown={(e) => e.stopPropagation()}
-              onclick={toggleMenu}
-            >
-              <Ellipsis size={15} />
-            </button>
-            {#if menuOpen}
-              <div
-                class="act-menu"
-                class:sent={msg.direction === 'sent'}
-                class:up={menuUp}
-                style={menuStyle}
-                use:portal
-                use:dismissable={{
-                  onDismiss: () => (menuOpen = false),
-                  anchors: [moreBtn],
-                  reflow: true,
-                }}
-                bind:this={menuEl}
-                role="menu"
-              >
-                <button class="menu-item" role="menuitem" {...activate(openPickerFromMenu)}>
-                  <Smile size={14} />
-                  <span>{t('chat.bubble.actionReact')}</span>
-                </button>
-                <button class="menu-item" role="menuitem" {...activate(onStartReply)}>
-                  <Reply size={14} />
-                  <span>{t('chat.bubble.actionReply')}</span>
-                </button>
-                <button class="menu-item" role="menuitem" {...activate(onCopy)}>
-                  <Copy size={14} />
-                  <span>{t('chat.bubble.actionCopy')}</span>
-                </button>
-                <button class="menu-item" role="menuitem" {...activate(onTogglePin)}>
-                  <Pin size={14} />
-                  <span>
-                    {msg.pinned ? t('chat.bubble.actionUnpin') : t('chat.bubble.actionPin')}
-                  </span>
-                </button>
-                {#if canMarkUnread}
-                  <button class="menu-item" role="menuitem" {...activate(onMarkUnread)}>
-                    <Mail size={14} />
-                    <span>{t('chat.bubble.actionMarkUnread')}</span>
-                  </button>
-                {/if}
-                {#if !msg.fileDetails}
-                  <button class="menu-item" role="menuitem" {...activate(onForward)}>
-                    <Forward size={14} />
-                    <span>{t('chat.bubble.actionForward')}</span>
-                  </button>
-                {/if}
-                {#if msg.direction === 'sent' && !msg.fileDetails}
-                  <button class="menu-item" role="menuitem" {...activate(onStartEdit)}>
-                    <Pencil size={14} />
-                    <span>{t('chat.bubble.actionEdit')}</span>
-                  </button>
-                {/if}
-                {#if msg.direction === 'sent'}
-                  <button class="menu-item danger" role="menuitem" {...activate(onDelete)}>
-                    <Trash2 size={14} />
-                    <span>{t('chat.bubble.actionDelete')}</span>
-                  </button>
-                {/if}
-              </div>
-            {/if}
-          </div>
-        </div>
+
+      {#if receivedAt && layout !== 'flat'}
+        <span
+          class="msg-received-at"
+          aria-label={t('chat.bubble.receivedAtLabel', { time: receivedAt })}
+        >
+          <History size={10} />
+          {receivedAt}
+        </span>
+      {/if}
+      {#if !touch && (hovered || emojiOpen || menuOpen) && actionsAvailable}
+        <BubbleToolbar {msg} {emojiOpen} {menuOpen} showTime={layout !== 'flat' && !showMeta} />
       {/if}
     </div>
-    {#if msg.direction === 'sent' && (msg.status === 'queued' || msg.status === 'failed') && (isCoarsePointer || hovered || menuOpen)}
-      <div
-        class="inline-actions"
-        role="group"
-        ontouchstart={(e) => e.stopPropagation()}
-        ontouchmove={(e) => e.stopPropagation()}
-        ontouchend={(e) => e.stopPropagation()}
-        onpointerdown={(e) => e.stopPropagation()}
-      >
-        {#if msg.status === 'failed'}
-          <button
-            class="inline-action retry"
-            onclick={(e) => {
-              e.stopPropagation();
-              onRetry();
-            }}
-            title={t('chat.bubble.actionRetry')}
-            aria-label={t('chat.bubble.actionRetry')}
-          >
-            <RotateCw size={13} />
-          </button>
-        {/if}
-        <button
-          class="inline-action discard"
-          class:queued={msg.status === 'queued'}
-          onclick={(e) => {
-            e.stopPropagation();
-            onDeleteLocal(e.shiftKey);
-          }}
-          title={t('chat.bubble.actionDelete')}
-          aria-label={t('chat.bubble.actionDelete')}
-        >
-          <Trash2 size={13} />
-        </button>
-      </div>
+    {#if
+      msg.direction === 'sent' &&
+      (msg.status === 'queued' || msg.status === 'failed') &&
+      (touch || hovered || menuOpen)
+    }
+      <BubbleInlineActions {msg} />
     {/if}
     {#if flashed}
       <span
-        class="action-confirm"
-        class:sent={msg.direction === 'sent'}
+        class={['action-confirm', { sent: msg.direction === 'sent' }]}
         role="status"
         transition:fade={{ duration: 120 }}
       >
@@ -689,7 +352,7 @@
   .msg-row.sent {
     align-items: flex-end;
   }
-  :global(.msg-row.flash) {
+  .msg-row:global([data-flash]) {
     background: var(--accent-dim);
   }
 
@@ -726,8 +389,8 @@
     width: 28px;
     height: 28px;
     border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -738,10 +401,22 @@
     left: auto;
     right: 4px;
   }
+  .swipe-reply-indicator.armed {
+    transition: scale var(--dur-fast) var(--ease-spring);
+  }
+
+  /* Set by the longPress action while a press is held: the bubble sinks under
+   * the finger, then springs back as the menu opens. */
+  .msg-row:global([data-pressing]) .bubble {
+    scale: 0.96;
+    transition:
+      scale 380ms var(--ease-out),
+      background 0.15s ease !important;
+  }
 
   .bubble {
-    --r-big: var(--radius-md);
-    --r-sm: var(--radius-sm);
+    --r-big: var(--radius-bubble);
+    --r-sm: var(--radius-bubble-tight);
     background: var(--bubble-bg);
     color: var(--text-primary);
     padding: 9px 14px;
@@ -793,9 +468,34 @@
   }
 
   .bubble.sent {
-    background: var(--accent);
-    color: #fff;
+    background: var(--bubble-sent);
+    color: var(--on-accent);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  /* Invisible copy of the time at the end of the last line, as wide as the
+     BubbleMeta pinned in the corner. Code blocks get room below instead. */
+  .bubble.meta-end {
+    --meta-pad: 10px;
+  }
+  .bubble.meta-end.sent {
+    --meta-pad: 26px;
+  }
+  .bubble.meta-end:not(.via-offline) :global(.msg-body > :last-child:not(pre)::after),
+  .bubble.meta-end .offline-recv::after {
+    content: var(--meta-text);
+    display: inline-block;
+    padding-left: var(--meta-pad);
+    font-size: 10.5px;
+    font-weight: 400;
+    font-style: normal;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    visibility: hidden;
+  }
+  .bubble.meta-end :global(.msg-body > pre:last-child) {
+    margin-bottom: 14px;
   }
 
   .pin-flag {
@@ -856,7 +556,7 @@
   .bubble.sync-deleting {
     opacity: 0.55;
   }
-  .bubble.sync-deleting .msg-content {
+  .bubble.sync-deleting :global(.msg-content) {
     text-decoration: line-through;
     text-decoration-color: var(--text-muted);
   }
@@ -884,7 +584,7 @@
   }
   .bubble.failed {
     background: var(--danger);
-    color: #fff;
+    color: var(--on-accent);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   }
   .bubble.failed.animate-in {
@@ -905,8 +605,8 @@
     }
   }
   .bubble.queued {
-    background: var(--accent);
-    color: #fff;
+    background: var(--bubble-sent);
+    color: var(--on-accent);
     outline: 1.5px dashed var(--accent);
     outline-offset: -1.5px;
     animation: queued-breathe 2.6s ease-in-out infinite;
@@ -917,25 +617,21 @@
       queued-breathe 2.6s ease-in-out 220ms infinite;
   }
   .bubble.queued.in-dht {
-    background: var(--accent);
+    background: var(--bubble-sent);
     outline-style: solid;
     animation: none;
   }
   @supports (background: color-mix(in srgb, red 50%, transparent)) {
     .bubble.queued {
-      background: color-mix(in srgb, var(--accent) 60%, transparent);
+      background: color-mix(in srgb, var(--bubble-sent) 70%, transparent);
       outline-color: color-mix(in srgb, var(--accent) 70%, transparent);
     }
     .bubble.queued.in-dht {
-      background: color-mix(in srgb, var(--accent) 80%, transparent);
+      background: color-mix(in srgb, var(--bubble-sent) 90%, transparent);
     }
   }
   .bubble.queued.in-dht.animate-in {
     animation: bubble-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .msg-status.queued.in-dht {
-    animation: none;
-    opacity: 1;
   }
   @keyframes queued-breathe {
     0%,
@@ -949,127 +645,53 @@
   .bubble.has-file {
     padding: 8px;
   }
-  /* 10 lines at the bubble's own line-height, faded out at the cut. */
-  .msg-body.folded {
-    max-height: calc(1.55em * 10);
-    overflow: hidden;
-    -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+  .bubble.media {
+    padding: 0;
+    gap: 0;
   }
-  .fold-toggle {
-    display: flex;
+  /* Clips the photo to the bubble's own corners, pinched ones included. */
+  .bubble.media :global(.msg-content) {
+    border-radius: inherit;
+    overflow: hidden;
+  }
+  .bubble.media .offline-recv {
+    margin: 4px 10px 0;
+  }
+  .bubble.media :global(.msg-meta.inline) {
+    margin: 2px 10px 6px;
+  }
+  .msg-error {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--danger);
+  }
+  .msg-error :global(svg) {
+    flex-shrink: 0;
+  }
+  .msg-received-at {
+    display: inline-flex;
     align-items: center;
     gap: 3px;
-    margin-top: 3px;
-    padding: 0;
-    width: fit-content;
-    font-size: var(--text-xs);
-    font-weight: 600;
-    color: var(--accent);
-    background: none;
-  }
-  .bubble.sent .fold-toggle {
-    color: inherit;
-    opacity: 0.75;
-  }
-  @media (hover: hover) {
-    .fold-toggle:hover {
-      text-decoration: underline;
-    }
-  }
-
-  .msg-content :global(p) {
-    margin: 0;
-  }
-  .msg-content :global(mark) {
-    background: rgba(255, 213, 74, 0.9);
-    color: #1a1300;
-    border-radius: 2px;
-    padding: 0 1px;
-  }
-  .msg-content :global(p + p) {
-    margin-top: 0.45em;
-  }
-  .msg-content :global(code) {
-    font-family: var(--font-mono);
-    font-size: 0.88em;
-    background: color-mix(in srgb, currentColor 14%, transparent);
-    border-radius: 3px;
-    padding: 0.1em 0.35em;
-  }
-  .msg-content :global(pre code) {
-    background: none;
-    padding: 0;
-    font-size: 1em;
-  }
-  .msg-content :global(ul),
-  .msg-content :global(ol) {
-    margin: 0.4em 0 0;
-    padding-left: 1.3em;
-  }
-  .msg-content :global(li) {
-    margin: 0.15em 0;
-  }
-  .msg-content :global(a) {
-    color: inherit;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-  .bubble:not(.sent) .msg-content :global(a) {
-    color: var(--accent-hover);
-  }
-  .msg-content :global(blockquote) {
-    border-left: 3px solid rgba(255, 255, 255, 0.3);
-    padding-left: 8px;
-    margin: 0.3em 0;
-    color: rgba(255, 255, 255, 0.75);
-  }
-  .msg-content :global(.edited-tag) {
-    font-size: 0.78em;
-    opacity: 0.6;
-    margin-left: 4px;
-    font-style: italic;
-  }
-  .msg-content :global(.spoiler) {
-    background: rgba(128, 128, 128, 0.55);
-    color: transparent;
-    border-radius: 2px;
     padding: 0 4px;
-    cursor: pointer;
-    user-select: none;
-    transition:
-      background 0.18s ease,
-      color 0.18s ease;
-  }
-  @media (hover: hover) {
-    .msg-content :global(.spoiler:hover:not(.revealed)) {
-      background: rgba(128, 128, 128, 0.7);
-    }
-  }
-  .msg-content :global(.spoiler.revealed) {
-    background: color-mix(in srgb, currentColor 14%, transparent);
-    color: inherit;
-    user-select: text;
-  }
-  .msg-content :global(.spoiler :is(a, code, strong, em)) {
-    color: inherit;
-  }
-  .msg-content :global(.spoiler.revealed :is(a, code, strong, em)) {
-    color: inherit;
-  }
-  .msg-content :global(.jumbo-emoji) {
-    font-size: 2.6em;
-    line-height: 1.1;
+    font-size: 10.5px;
+    line-height: 1;
+    color: var(--text-muted);
+    opacity: 0.75;
   }
   .reply-ref {
     display: flex;
-    flex-direction: column;
-    gap: 1px;
+    align-items: center;
+    gap: 8px;
     font-size: var(--text-xs);
     padding: 6px 12px 14px;
     margin-bottom: -10px;
     background: var(--bg-hover);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-lg);
     text-align: left;
     cursor: pointer;
     transition: background 140ms ease;
@@ -1081,185 +703,15 @@
   }
   .reply-ref.sent {
     align-self: flex-end;
-    border-radius: var(--radius-sm);
   }
   @media (hover: hover) {
     .reply-ref:hover {
       background: color-mix(in srgb, var(--text-primary) 12%, transparent);
     }
   }
-  .reply-label {
-    font-weight: 600;
-    font-size: var(--text-2xs);
-    color: var(--accent-hover);
-    line-height: 1.2;
-  }
-  .reply-text {
-    opacity: 0.85;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-    line-height: 1.3;
-  }
   .bubble.has-reply {
     position: relative;
     z-index: 2;
-  }
-
-  /* In flow under the bubble: the .bubble-anchor gap spaces it. Chips used to
-     be pulled up over the bubble's edge, which landed them on the timestamp. */
-  .reactions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    max-width: 100%;
-    padding: 0 2px;
-  }
-  .reactions.sent {
-    justify-content: flex-end;
-  }
-  .reaction-chip {
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 2px 7px;
-    min-height: 22px;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
-    cursor: pointer;
-    transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
-    user-select: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    line-height: 1.2;
-    animation: reaction-pop 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-  .reaction-chip:disabled {
-    cursor: default;
-    opacity: 0.55;
-  }
-  @media (hover: hover) {
-    .reaction-chip:disabled:hover {
-      transform: none;
-    }
-  }
-  .reaction-chip.overflow {
-    cursor: default;
-  }
-  @keyframes reaction-pop {
-    from {
-      transform: scale(0.7);
-      opacity: 0;
-    }
-    to {
-      transform: scale(1);
-      opacity: 1;
-    }
-  }
-  @media (hover: hover) {
-    .reaction-chip:hover {
-      transform: scale(1.15);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .reaction-chip {
-      animation: none;
-      transition: none;
-    }
-    @media (hover: hover) {
-      .reaction-chip:hover {
-        transform: none;
-      }
-    }
-  }
-  .reaction-chip.mine {
-    background: var(--accent-dim);
-    border-color: var(--accent);
-  }
-  .reaction-chip.mine .rcount {
-    color: var(--accent);
-    font-weight: 700;
-  }
-  .rem {
-    font-size: var(--text-md);
-    line-height: 1;
-  }
-  .rcount {
-    font-size: var(--text-xs);
-    color: var(--text-muted);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Time + status on their own line under the bubble (see .bubble-anchor), so
-     showing them never reflows the bubble itself. */
-  .msg-meta {
-    display: none;
-    align-items: center;
-    gap: 5px;
-    line-height: 1;
-    flex-shrink: 0;
-    padding: 0 4px;
-    pointer-events: none;
-  }
-  .msg-row.last .msg-meta,
-  .msg-meta.always-visible {
-    display: flex;
-    pointer-events: auto;
-  }
-  @media (hover: hover) {
-    .msg-row:hover .msg-meta {
-      display: flex;
-      pointer-events: auto;
-    }
-  }
-  .msg-time {
-    font-size: 10.5px;
-    color: var(--text-muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .msg-received-at {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 10.5px;
-    line-height: 1;
-    color: var(--text-muted);
-    opacity: 0.75;
-  }
-  /* Message-status indicator (icon-only, color carries the meaning).
-     Meta lives outside the bubble now, so colors read on the chat bg. */
-  .msg-status {
-    display: inline-flex;
-    align-items: center;
-    line-height: 0;
-    color: var(--text-muted);
-  }
-  /* Pending direct send: neutral, soft pulse via the spinner itself. */
-  .msg-status.sending {
-    opacity: 0.85;
-  }
-  /* Waiting for offline delivery: slow upward "lift" pulse. */
-  .msg-status.queued {
-    color: var(--text-muted);
-    animation: msg-status-pulse 2.4s ease-in-out infinite;
-  }
-  /* Direct delivered: single check. */
-  .msg-status.delivered {
-    color: var(--text-secondary);
-  }
-  /* Delivered via the offline mailbox: reached the peer's device but not
-     necessarily read. Neutral tone so it never reads as the "read" state. */
-  .msg-status.offline-delivered {
-    color: var(--text-secondary);
-  }
-  .msg-status.failed {
-    color: var(--danger);
-  }
-  /* Read by the peer: double check in success green. */
-  .msg-status.read {
-    color: var(--success);
   }
 
   /* Received-offline marker: a received message that came in via the DHT
@@ -1280,19 +732,6 @@
     flex-shrink: 0;
     opacity: 0.85;
   }
-  @keyframes msg-status-pulse {
-    0%,
-    100% {
-      opacity: 0.55;
-    }
-    50% {
-      opacity: 1;
-    }
-  }
-
-  /* Inline discard: sits beside the bubble (toward the chat center for sent
-     messages, the chat edge for received) instead of below it. The lifecycle
-     icon next to the time already communicates state; this is a cancel affordance. */
   .bubble-row {
     display: flex;
     align-items: center;
@@ -1303,59 +742,6 @@
     flex-direction: row;
     justify-content: flex-end;
   }
-  .inline-actions {
-    display: inline-flex;
-    flex-shrink: 0;
-    gap: 4px;
-  }
-  .bubble-row.sent .inline-actions {
-    order: -1;
-  }
-  .msg-row[data-layout='flat'] .inline-actions {
-    order: 0;
-  }
-  .inline-action {
-    flex-shrink: 0;
-    width: 24px;
-    height: 24px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    transition: all var(--transition);
-    animation: inline-discard-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .inline-action.discard {
-    background: var(--danger-dim);
-    color: var(--danger);
-  }
-  .inline-action.discard.queued {
-    background: var(--accent-dim);
-  }
-  .inline-action.retry {
-    background: var(--accent-dim);
-  }
-  @media (hover: hover) {
-    .inline-action:hover {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-    }
-    .inline-action.discard:hover {
-      color: var(--danger);
-    }
-  }
-  @keyframes inline-discard-in {
-    from {
-      opacity: 0;
-      transform: scale(0.6);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
-
   .bubble-anchor {
     display: flex;
     flex-direction: column;
@@ -1370,133 +756,10 @@
     align-items: flex-end;
   }
 
-  .msg-actions {
-    position: absolute;
-    top: 0;
-    left: auto;
-    right: 4px;
-    transform: translateY(-50%);
-    z-index: 100;
-    display: flex;
-    gap: 2px;
-    background: var(--surface);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    padding: 3px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-light);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
-    opacity: 0;
-    animation: fadeInActions 120ms ease forwards;
-  }
-  @keyframes fadeInActions {
-    to {
-      opacity: 1;
-    }
-  }
-
-  .act-btn {
-    width: 30px;
-    height: 30px;
-    border-radius: var(--radius-sm);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-    transition: all var(--transition);
-  }
-  @media (hover: hover) {
-    .act-btn:hover {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-    }
-  }
-
-  .act-btn.active {
-    background: var(--accent-dim);
-    color: var(--accent-hover);
-  }
-
-  .act-more {
-    position: relative;
-    display: flex;
-  }
-  .act-menu {
-    position: fixed;
-    min-width: 168px;
-    padding: 5px;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    background: var(--surface);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-md);
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
-    z-index: 200;
-    transform-origin: top right;
-    animation: actMenuIn 130ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .act-menu.sent {
-    transform-origin: top right;
-  }
-  .act-menu.up {
-    transform-origin: bottom right;
-    animation: actMenuUpIn 130ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  @keyframes actMenuIn {
-    from {
-      opacity: 0;
-      transform: scale(0.94) translateY(-4px);
-    }
-  }
-  @keyframes actMenuUpIn {
-    from {
-      opacity: 0;
-      transform: scale(0.94) translateY(4px);
-    }
-  }
-  .menu-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 7px 9px;
-    border-radius: var(--radius-sm);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    text-align: left;
-    white-space: nowrap;
-    transition:
-      background var(--transition),
-      color var(--transition);
-  }
-  .menu-item.danger {
-    color: var(--danger);
-  }
-  @media (hover: hover) {
-    .menu-item:hover {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-    }
-    .menu-item.danger:hover {
-      background: rgba(248, 113, 113, 0.15);
-      color: var(--danger);
-    }
-  }
-
   @media (max-width: 768px) {
-    .msg-actions {
-      display: none;
-    }
     .bubble {
       font-size: var(--text-md);
     }
-  }
-
-  /* Touch users: also kill the long-press callout menu. */
-  .msg-content:not(.selectable) {
-    -webkit-touch-callout: none;
   }
 
   /* ── Flat layout ─────────────────────────────────────────────────────── */
@@ -1549,22 +812,9 @@
   .msg-row[data-layout='flat'] .bubble.sending::after {
     display: none;
   }
-  /* flat: time + status are owned by the layout (gutter time on hover for
-     follow-up rows, the group's status in the lead header), so the in-bubble
-     meta is hidden; it would otherwise duplicate over the avatar gutter. */
-  .msg-row[data-layout='flat'] .msg-meta {
-    display: none;
-  }
   .msg-row[data-layout='flat'] .reply-ref,
   .msg-row[data-layout='flat'] .reply-ref.sent {
     align-self: flex-start;
     border-radius: var(--radius-sm);
-  }
-  .msg-row[data-layout='flat'] .reactions.sent {
-    justify-content: flex-start;
-  }
-  /* flat collapses .bubble-anchor to a block, so restate the stack spacing. */
-  .msg-row[data-layout='flat'] .reactions {
-    margin-top: 2px;
   }
 </style>

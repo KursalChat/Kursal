@@ -89,12 +89,12 @@
     cursor: not-allowed;
   }
   .banner-btn.primary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
   }
   @media (hover: hover) {
     .banner-btn.primary:hover {
-      background: var(--accent-hover);
+      background: var(--accent-solid-hover);
     }
   }
 </style>

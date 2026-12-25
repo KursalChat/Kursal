@@ -5,7 +5,7 @@
   import { listLogFiles, readLogTail, type LogFile } from '#lib/api/logs.js';
   import { notifyError } from '#lib/utils/errors.js';
   import { flash } from '#lib/utils/flash.svelte.js';
-  import Modal from '#lib/components/Modal.svelte';
+  import Sheet from '#lib/components/Sheet.svelte';
   import Spinner from '#lib/components/Spinner.svelte';
   import Button from '#lib/components/Button.svelte';
   import { t } from '#lib/i18n/index.js';
@@ -67,7 +67,7 @@
   onMount(loadAll);
 </script>
 
-<Modal
+<Sheet
   title={t('settings.storage.logViewer.title')}
   {onClose}
   width={720}
@@ -75,7 +75,7 @@
 >
   <h2><ScrollText size={18} /> {t('settings.storage.logViewer.title')}</h2>
 
-  <label class="file-picker" class:hidden={files.length < 2}>
+  <label class={['file-picker', { hidden: files.length < 2 }]}>
     <span>{t('settings.storage.logViewer.fileLabel')}</span>
     <select
       value={selected}
@@ -133,7 +133,7 @@
     </Button>
   </div>
   <button class="link" onclick={onClose}>{t('common.close')}</button>
-</Modal>
+</Sheet>
 
 <style>
   h2 {

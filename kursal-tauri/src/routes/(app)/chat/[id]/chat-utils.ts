@@ -9,11 +9,11 @@ import { trustedDomainsState } from '#lib/state/trustedDomains.svelte.js';
 import { formatCalendarDay, formatTime, isSameDay } from '#lib/utils/dateFormat.svelte.js';
 import { encodeUtf8Base64, decodeUtf8Base64 } from '#lib/utils/base64.js';
 import { copyText } from '#lib/utils/clipboard.js';
-import { truncate, extensionOf } from '#lib/utils/text.js';
+import { truncate, extensionOf, markdownToPlain } from '#lib/utils/text.js';
 import { highlightCode } from '#lib/utils/highlight.js';
 import { clamp, percent } from '#lib/utils/geometry.js';
 import { formatClock } from '#lib/utils/duration.js';
-import { t } from '#lib/i18n/index.js';
+import { t, locale } from '#lib/i18n/index.js';
 
 marked.use({
   extensions: [
@@ -45,14 +45,41 @@ marked.use({
 });
 
 const LANG_RE = /^[A-Za-z][A-Za-z0-9+#-]{0,14}$/;
+const asTyped = () => undefined;
 
 marked.use({
+  // These would drop or rewrite what someone typed. Without a token it stays plain text.
+  tokenizer: {
+    html: asTyped,
+    tag: asTyped,
+    table: asTyped,
+    def: asTyped,
+    // A quote needs its space, or ">:(" would become one.
+    blockquote: (src: string) => (/^ {0,3}>(?! |\n|$)/.test(src) ? undefined : false),
+  },
   renderer: {
+    checkbox: ({ checked }: Tokens.Checkbox) => (checked ? '[x] ' : '[ ] '),
+    image({ raw, href, title, text }: Tokens.Image) {
+      const label = text || href;
+      const tokens = [{ type: 'text', raw: label, text: label }];
+      return this.link({ type: 'link', raw, href, title, text: label, tokens });
+    },
+    // Keeps the typed numbers, unless every line says "1.", which asks for a running count.
+    list({ ordered, items }: Tokens.List) {
+      const numbers = ordered ? items.map((item) => Number.parseInt(item.raw, 10)) : [];
+      const typed = numbers.some((n) => n !== 1);
+      const body = items.map((item, i) => {
+        const value = typed ? ` value="${numbers[i]}"` : '';
+        return `<li${value}>${this.parser.parse(item.tokens)}</li>`;
+      });
+      if (!ordered) return `<ul>${body.join('')}</ul>`;
+      const wide = Math.max(items.length, ...numbers) > 9 ? ' class="wide"' : '';
+      return `<ol${wide}>${body.join('')}</ol>`;
+    },
     code({ text, lang }: { text: string; lang?: string }) {
-      const source = text.replace(/&lt;/g, '<').replace(/&gt;/g, '>');
-      const encoded = encodeUtf8Base64(source);
+      const encoded = encodeUtf8Base64(text);
       const language = lang && LANG_RE.test(lang) ? lang.toLowerCase() : '';
-      const body = highlightCode(source, language);
+      const body = highlightCode(text, language);
       const label = language ? `<span class="md-code-lang">${language}</span>` : '';
       const langAttr = language ? ` class="language-${language}"` : '';
       const copy =
@@ -132,6 +159,17 @@ export function isTransferDone(p: TransferProgress): boolean {
 // Local media URL for a received file. `version` (bumped on `file_received`) busts
 // the webview cache, since the element mounts while the destination is still the
 // empty preallocated file. The asset protocol routes on the path only, so the query is inert.
+const MEDIA_BOX = 320;
+
+export function fitMediaBox(
+  w: number | null | undefined,
+  h: number | null | undefined
+): { width: number; ratio: string } | null {
+  if (!w || !h) return null;
+  const scale = Math.min(1, MEDIA_BOX / w, MEDIA_BOX / h);
+  return { width: Math.max(1, Math.round(w * scale)), ratio: `${w} / ${h}` };
+}
+
 export function mediaUrl(path: string, version: number): string {
   const base = convertFileSrc(path);
   return version > 0 ? `${base}?v=${version}` : base;
@@ -196,12 +234,14 @@ export function flatStatusLabel(status: string): string {
   return '';
 }
 
+export const MAX_MESSAGE_LENGTH = 10000;
+
 export function isMessageActionable(status: string): boolean {
   return status !== 'sending' && status !== 'failed' && status !== 'queued';
 }
 
 export function getMessagePreview(content: string): string {
-  const clean = content.replace(/\s+/g, ' ').trim();
+  const clean = markdownToPlain(content).replace(/\s+/g, ' ').trim();
   if (!clean) return t('chat.bubble.emptyPreview');
   return truncate(clean, 80);
 }
@@ -300,7 +340,7 @@ const ALLOWED_TAGS = [
   'button',
 ];
 
-const ALLOWED_ATTR = ['href', 'class', 'tabindex', 'data-code', 'aria-label'];
+const ALLOWED_ATTR = ['href', 'class', 'tabindex', 'data-code', 'aria-label', 'value'];
 
 const LINKLESS_TAGS = ALLOWED_TAGS.filter((tag) => tag !== 'a');
 const LINKLESS_ATTR = ALLOWED_ATTR.filter((attr) => attr !== 'href');
@@ -310,7 +350,8 @@ export function renderMarkdown(
   isEdited: boolean = false,
   withLinks: boolean = true
 ): string {
-  const cacheKey = content + (isEdited ? '|e' : '|n') + (withLinks ? '|l' : '|p');
+  const cacheKey =
+    content + (isEdited ? '|e' : '|n') + (withLinks ? '|l' : '|p') + `|${locale.current}`;
   const cached = markdownCache.get(cacheKey);
   if (cached) return cached;
 
@@ -324,15 +365,14 @@ export function renderMarkdown(
     return sanitized;
   }
 
-  const escaped = content.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  let html = marked.parse(escaped, {
+  let html = marked.parse(content, {
     async: false,
     gfm: true,
     breaks: true,
   }) as string;
 
   if (isEdited) {
-    const badge = ' <span class="edited-tag">(edited)</span>';
+    const badge = ` <span class="edited-tag">(${t('chat.bubble.edited')})</span>`;
     if (html.endsWith('</p>\n')) html = html.replace(/<\/p>\n$/, `${badge}</p>\n`);
     else if (html.endsWith('</p>')) html = html.replace(/<\/p>$/, `${badge}</p>`);
     else html += badge;
@@ -361,6 +401,14 @@ export function receivedLabel(msg: {
   return formatCalendarDay(msg.receivedTimestamp, true);
 }
 
+export function handleMarkdownKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const target = e.target as HTMLElement;
+  if (!target.classList.contains('spoiler')) return;
+  e.preventDefault();
+  target.classList.toggle('revealed');
+}
+
 export async function handleMarkdownClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null;
   const copyBtn = target?.closest('button.md-code-copy') as HTMLElement | null;
@@ -373,14 +421,15 @@ export async function handleMarkdownClick(e: MouseEvent) {
     }
     return;
   }
+  const anchor = target?.closest('a');
   const spoiler = target?.closest('.spoiler');
-  if (spoiler) {
+  // The first press on a hidden link only reveals it.
+  if (spoiler && !(anchor && spoiler.classList.contains('revealed'))) {
     e.preventDefault();
     e.stopPropagation();
     spoiler.classList.toggle('revealed');
     return;
   }
-  const anchor = target?.closest('a') as HTMLAnchorElement | null;
   if (!anchor) return;
   e.preventDefault();
   e.stopPropagation();

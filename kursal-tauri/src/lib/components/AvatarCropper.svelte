@@ -8,6 +8,9 @@
   import { notifications } from '#lib/state/notifications.svelte.js';
   import { MAX_PROFILE_AVATAR_LEN } from '#lib/utils/displayName.js';
   import { canvasHasAlpha, pickAvatarMimeType } from '#lib/utils/avatarFormat.js';
+  import { trapFocus } from '#lib/utils/focusTrap.js';
+  import { portal } from '#lib/utils/portal.js';
+  import { layer } from '#lib/state/overlays.svelte.js';
 
   let {
     file,
@@ -56,6 +59,10 @@
       tx = (VIEWPORT - naturalW * m) / 2;
       ty = (VIEWPORT - naturalH * m) / 2;
       img = im;
+    };
+    im.onerror = () => {
+      notifications.push(t('avatar.errorOpenImage'), 'error');
+      onCancel();
     };
     im.src = blobUrl;
   });
@@ -201,28 +208,17 @@
   function handleBackdrop(e: MouseEvent) {
     if (pressedBackdrop && e.target === e.currentTarget && !processing) onCancel();
   }
-
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        node.remove();
-      },
-    };
-  }
 </script>
 
 <div
   class="backdrop"
-  use:portal
+  {@attach portal}
   role="presentation"
   onpointerdown={handleBackdropPress}
   onclick={handleBackdrop}
-  onkeydown={(e) => {
-    if (e.key === 'Escape' && !processing) onCancel();
-  }}
+  {@attach layer(() => ({ onClose: onCancel, dismissible: !processing }))}
 >
-  <div class="modal" in:scale role="dialog" aria-modal="true" tabindex="-1">
+  <div class="modal" in:scale role="dialog" aria-modal="true" tabindex="-1" {@attach trapFocus()}>
     <div class="head">
       <h2>{t('avatar.cropperTitle')}</h2>
       <button type="button" class="icon-btn" aria-label={t('common.cancel')} onclick={onCancel}>
@@ -248,7 +244,7 @@
           alt=""
           draggable="false"
           style="width:{naturalW * scaleVal}px;height:{naturalH *
-            scaleVal}px;transform:translate({tx}px,{ty}px);"
+          scaleVal}px;transform:translate({tx}px,{ty}px);"
         />
       {/if}
       <div class="ring"></div>
@@ -287,7 +283,8 @@
         {t('common.cancel')}
       </Button>
       <Button onclick={handleConfirm} loading={processing} disabled={!img}>
-        <Check size={13} /> Use photo
+        <Check size={13} />
+        {t('avatar.usePhoto')}
       </Button>
     </div>
   </div>

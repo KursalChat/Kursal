@@ -6,7 +6,7 @@
   import { flashSet } from '#lib/utils/flash.svelte.js';
   import { dialAddress } from '#lib/api/settings.js';
   import { parseMultiaddr, sortAddresses } from '#lib/utils/multiaddr.js';
-  import Modal from './Modal.svelte';
+  import Sheet from './Sheet.svelte';
   import Button from './Button.svelte';
   import AddressChip from './AddressChip.svelte';
   import { t } from '#lib/i18n/index.js';
@@ -48,18 +48,16 @@
     reconnecting = true;
     try {
       const results = await Promise.allSettled(addresses.map((a) => dialAddress(a)));
-      const ok = results.some((r) => r.status === 'fulfilled');
-      notifications.push(
-        ok ? t('connectionInfo.reconnectSuccess') : t('connectionInfo.reconnectFailed'),
-        ok ? 'success' : 'error'
-      );
+      if (!results.some((r) => r.status === 'fulfilled')) {
+        notifications.push(t('connectionInfo.reconnectFailed'), 'error');
+      }
     } finally {
       reconnecting = false;
     }
   }
 </script>
 
-<Modal title={t('connectionInfo.heading')} {onClose} width={560} scroll>
+<Sheet title={t('connectionInfo.heading')} {onClose} width={560} scroll>
   <h2><Radio size={18} /> {t('connectionInfo.heading')}</h2>
 
   <div class="status-line" data-status={status}>
@@ -77,11 +75,12 @@
           <li class="addr-row">
             <AddressChip addr={addressGroup[0]} addresses={addressGroup} />
             <button
-              class="addr-copy"
-              class:confirmed={copied.has(addressGroup.join('\n'))}
-              aria-label={copied.has(addressGroup.join('\n'))
-                ? t('common.copied')
-                : t('connectionInfo.copyAriaLabel')}
+              class={['addr-copy', { confirmed: copied.has(addressGroup.join('\n')) }]}
+              aria-label={
+                copied.has(addressGroup.join('\n'))
+                  ? t('common.copied')
+                  : t('connectionInfo.copyAriaLabel')
+              }
               onclick={() => copyAddr(addressGroup)}
             >
               {#if copied.has(addressGroup.join('\n'))}
@@ -106,7 +105,7 @@
     {t('connectionInfo.reconnectButton')}
   </Button>
   <button class="link" onclick={onClose}>{t('connectionInfo.closeButton')}</button>
-</Modal>
+</Sheet>
 
 <style>
   h2 {

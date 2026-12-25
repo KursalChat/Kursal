@@ -12,7 +12,7 @@
   let { rec, direction, timestamp }: Props = $props();
 </script>
 
-<div class="call-line" class:missed={isMissedCall(rec)}>
+<div class={['call-line', { missed: isMissedCall(rec) }]}>
   <Phone size={13} />
   <span class="call-line-text">{callRecordLabel(rec, direction)}</span>
   <time class="call-line-time">{formatTime(timestamp)}</time>

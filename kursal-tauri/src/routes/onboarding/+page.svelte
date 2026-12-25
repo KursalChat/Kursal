@@ -46,7 +46,7 @@
     {/if}
     <div class="dashes" aria-hidden="true">
       {#each Array(TOTAL) as _, i}
-        <span class="dash" class:active={screen === i + 1} class:done={screen > i + 1}></span>
+        <span class={['dash', { active: screen === i + 1, done: screen > i + 1 }]}></span>
       {/each}
     </div>
     <span class="spacer"></span>

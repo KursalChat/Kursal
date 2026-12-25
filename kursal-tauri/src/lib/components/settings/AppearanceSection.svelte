@@ -22,6 +22,11 @@
   import SettingRow from './SettingRow.svelte';
   import Segmented from './Segmented.svelte';
   import Select from './Select.svelte';
+  import Toggle from './Toggle.svelte';
+  import { prefsState } from '#lib/state/prefs.svelte.js';
+  import { viewport } from '#lib/state/viewport.svelte.js';
+
+  const DOUBLE_TAP_EMOJI = ['❤️', '👍', '😂', '😮', '🔥', '🙏'];
 
   const LAYOUTS = $derived<{ id: LayoutMode; label: string; desc: string }[]>([
     {
@@ -58,6 +63,7 @@
     description={t('settings.appearance.themeDescription')}
   >
     <Segmented
+      ariaLabel={t('settings.appearance.themeRow')}
       value={appearanceState.theme}
       options={[
         { value: 'light', label: t('settings.appearance.themeLight'), icon: Sun },
@@ -72,6 +78,7 @@
     description={t('settings.appearance.textSizeDescription')}
   >
     <Segmented
+      ariaLabel={t('settings.appearance.textSizeRow')}
       value={appearanceState.zoom}
       options={[
         { value: 'smaller', label: t('settings.appearance.textSizeSmall') },
@@ -86,6 +93,7 @@
     description={t('settings.appearance.timeFormatDescription')}
   >
     <Segmented
+      ariaLabel={t('settings.appearance.timeFormatRow')}
       value={appearanceState.timeFormat}
       options={[
         { value: '24h', label: t('settings.appearance.timeFormat24h') },
@@ -102,6 +110,7 @@
     description={t('settings.appearance.languageDescription')}
   >
     <Select
+      ariaLabel={t('settings.appearance.languageRow')}
       value={locale.current}
       options={LOCALES.map((l: { id: Locale; label: string }) => {
         const percent = translationPercentage(l.id);
@@ -128,12 +137,12 @@
 >
   <div class="tiles" role="radiogroup" aria-label={t('settings.appearance.colorThemeAriaLabel')}>
     {#each PALETTES as p}
-      {@const active = appearanceState.palette === p.id}
+      {const active = $derived(appearanceState.palette === p.id)}
       <button
         type="button"
         role="radio"
         aria-checked={active}
-        aria-label={p.label}
+        aria-label={t(p.labelKey)}
         class="tile"
         data-active={active}
         style="--from:{p.previewFrom}; --to:{p.previewTo}; --dot:{p.accent}"
@@ -145,7 +154,7 @@
             <span class="tile-check"><Check size={12} strokeWidth={3} /></span>
           {/if}
         </span>
-        <span class="tile-label">{p.label}</span>
+        <span class="tile-label">{t(p.labelKey)}</span>
       </button>
     {/each}
   </div>
@@ -161,7 +170,7 @@
     aria-label={t('settings.appearance.messageLayoutAriaLabel')}
   >
     {#each LAYOUTS as lay}
-      {@const active = appearanceState.layout === lay.id}
+      {const active = $derived(appearanceState.layout === lay.id)}
       <button
         type="button"
         role="radio"
@@ -208,6 +217,33 @@
     {/each}
   </div>
 </SettingCard>
+
+{#if viewport.touch}
+  <SettingCard title={t('settings.appearance.gesturesCard')}>
+    <SettingRow
+      title={t('settings.appearance.doubleTapRow')}
+      description={t('settings.appearance.doubleTapDescription')}
+    >
+      <Toggle
+        checked={prefsState.doubleTap.enabled}
+        ariaLabel={t('settings.appearance.doubleTapRow')}
+        onchange={(enabled) => prefsState.setDoubleTap({ ...prefsState.doubleTap, enabled })}
+      />
+    </SettingRow>
+    <SettingRow
+      title={t('settings.appearance.doubleTapEmojiRow')}
+      disabled={!prefsState.doubleTap.enabled}
+    >
+      <Segmented
+        ariaLabel={t('settings.appearance.doubleTapEmojiRow')}
+        value={prefsState.doubleTap.emoji}
+        options={DOUBLE_TAP_EMOJI.map((emoji) => ({ value: emoji, label: emoji }))}
+        disabled={!prefsState.doubleTap.enabled}
+        onchange={(emoji) => prefsState.setDoubleTap({ ...prefsState.doubleTap, emoji })}
+      />
+    </SettingRow>
+  </SettingCard>
+{/if}
 
 <style>
   .tiles {
@@ -281,8 +317,8 @@
     width: 18px;
     height: 18px;
     border-radius: var(--radius-md);
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
     display: inline-flex;
     align-items: center;
     justify-content: center;

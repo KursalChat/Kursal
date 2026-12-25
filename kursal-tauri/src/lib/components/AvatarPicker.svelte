@@ -29,7 +29,7 @@
       const picked = await open({
         multiple: false,
         directory: false,
-        filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+        filters: [{ name: t('avatar.fileFilter'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
       });
       if (!picked || Array.isArray(picked)) return;
       const path = picked as string;

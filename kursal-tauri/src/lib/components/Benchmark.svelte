@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { log } from '#lib/utils/log.js';
-  import { listen } from '@tauri-apps/api/event';
+  import { listenTo } from '#lib/api/events.js';
   import {
     runBenchmark,
     cancelBenchmark,
@@ -45,8 +45,8 @@
     iterations = defaultIterations;
     isRunning = await isBenchmarkRunning();
 
-    const unlistenFn = await listen<BenchmarkProgress>('benchmark-progress', (event) => {
-      progress = event.payload;
+    const unlistenFn = await listenTo('benchmark-progress', (p) => {
+      progress = p;
     });
     unlisten = unlistenFn;
   });
@@ -156,12 +156,11 @@
           <span>{t('settings.advanced.benchmarkResultsTitle')}</span>
         </div>
         <button
-          class="copy-btn"
-          class:confirmed={copied.active}
+          class={['copy-btn', { confirmed: copied.active }]}
           onclick={copyResults}
-          aria-label={copied.active
-            ? t('common.copied')
-            : t('settings.advanced.benchmarkCopyResults')}
+          aria-label={
+            copied.active ? t('common.copied') : t('settings.advanced.benchmarkCopyResults')
+          }
           title={t('settings.advanced.benchmarkCopyResults')}
         >
           {#if copied.active}

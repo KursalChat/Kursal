@@ -14,6 +14,11 @@ function mirrorDndToCore(d: { enabled: boolean; start: string; end: string }) {
   void setNotificationDndCore(spec).catch(() => {});
 }
 
+export interface DoubleTapReaction {
+  enabled: boolean;
+  emoji: string;
+}
+
 export interface DndSchedule {
   enabled: boolean;
   start: string; // "HH:MM"
@@ -25,6 +30,7 @@ const KEYS = {
   dnd: 'kursal_notif_dnd',
   appLock: APP_LOCK_KEY,
   mirrorSelfView: 'kursal_mirror_self_view',
+  doubleTap: 'kursal_double_tap_reaction',
 };
 
 function createPrefsState() {
@@ -32,6 +38,7 @@ function createPrefsState() {
   let dnd = $state<DndSchedule>({ enabled: false, start: '22:00', end: '06:00' });
   let appLockBiometric = $state(false);
   let mirrorSelfView = $state(true);
+  let doubleTap = $state<DoubleTapReaction>({ enabled: true, emoji: '❤️' });
   let initialized = $state(false);
 
   function init() {
@@ -40,6 +47,7 @@ function createPrefsState() {
     dnd = readJson<DndSchedule>(KEYS.dnd, dnd);
     appLockBiometric = readJson<boolean>(KEYS.appLock, false);
     mirrorSelfView = readJson<boolean>(KEYS.mirrorSelfView, true);
+    doubleTap = readJson<DoubleTapReaction>(KEYS.doubleTap, doubleTap);
     initialized = true;
     mirrorPreviewToCore(notificationPreview);
     mirrorDndToCore(dnd);
@@ -67,6 +75,11 @@ function createPrefsState() {
     writeJson(KEYS.mirrorSelfView, mirrorSelfView);
   }
 
+  function setDoubleTap(value: DoubleTapReaction) {
+    doubleTap = value;
+    writeJson(KEYS.doubleTap, value);
+  }
+
   return {
     get notificationPreview() {
       return notificationPreview;
@@ -80,11 +93,15 @@ function createPrefsState() {
     get mirrorSelfView() {
       return mirrorSelfView;
     },
+    get doubleTap() {
+      return doubleTap;
+    },
     init,
     setPreview,
     setDnd,
     setAppLockBiometric,
     toggleMirrorSelfView,
+    setDoubleTap,
   };
 }
 

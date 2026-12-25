@@ -12,11 +12,13 @@
   import { formatTime, isSameDay } from '#lib/utils/dateFormat.svelte.js';
   import { formatDaySeparator, flatStatusLabel } from './chat-utils';
   import EmptyChat from './EmptyChat.svelte';
+  import ChatSkeleton from './ChatSkeleton.svelte';
   import ChatSeparator from './ChatSeparator.svelte';
   import CallLine from './CallLine.svelte';
   import PinLine from './PinLine.svelte';
   import TypingIndicator from './TypingIndicator.svelte';
   import ImageStackBubble from './ImageStackBubble.svelte';
+  import { idleStuck } from '#lib/utils/idleStuck.js';
 
   interface Props {
     /** The scroll container. Bound so the parent keeps owning scroll behaviour. */
@@ -25,11 +27,11 @@
     contact: ContactResponse;
     messageGroups: MessageGroup[];
     isEmpty: boolean;
+    loading: boolean;
     gapNotices: { counter: number }[];
     firstUnreadId: string | null;
     loadingOlder: boolean;
     loadingNewer: boolean;
-    sending: boolean;
     terminated: boolean;
     onScroll: () => void;
     imageRuns: (msgs: MessageResponse[]) => ImageRun[];
@@ -50,11 +52,11 @@
     contact,
     messageGroups,
     isEmpty,
+    loading,
     gapNotices,
     firstUnreadId,
     loadingOlder,
     loadingNewer,
-    sending,
     terminated,
     onScroll,
     imageRuns,
@@ -210,7 +212,13 @@
   });
 </script>
 
-<div class="messages" bind:this={listEl} onscroll={handleScroll}>
+<div
+  class="messages"
+  bind:this={listEl}
+  aria-busy={loading}
+  onscroll={handleScroll}
+  {@attach idleStuck('.day-separator')}
+>
   {#snippet flatStatus(status: string)}
     {#if status === 'sending'}
       <Spinner size={11} color="currentColor" />
@@ -228,13 +236,14 @@
   {#if loadingOlder}
     <div class="loading-older"><Spinner size={16} /></div>
   {/if}
-  {#if isEmpty}
+  {#if loading}
+    <ChatSkeleton />
+  {:else if isEmpty}
     <div class="empty-host">
       <EmptyChat
         name={contact.displayName}
         avatar={contact.avatarPath}
         verified={contact.verified}
-        {sending}
         canMessage={!contact.blocked && !terminated}
         {onSayHi}
         {onVerify}
@@ -248,9 +257,11 @@
         {#if section.tier > 0}
           <ChatSeparator
             variant={section.tier === 1 ? 'offline-stored' : 'offline-waiting'}
-            label={section.tier === 1
-              ? t('chat.offline.sectionStored')
-              : t('chat.offline.sectionWaiting')}
+            label={
+              section.tier === 1
+                ? t('chat.offline.sectionStored')
+                : t('chat.offline.sectionWaiting')
+            }
           />
         {/if}
         {#if section.day !== null}
@@ -265,12 +276,12 @@
             />
           {/if}
           {#if group.kind === 'call'}
-            {@const rec = group.messages[0]?.callDetails}
+            {const rec = $derived(group.messages[0]?.callDetails)}
             {#if rec}
               <CallLine {rec} direction={group.direction} timestamp={group.timestamp} />
             {/if}
           {:else if group.kind === 'pin'}
-            {@const rec = group.messages[0]?.pinDetails}
+            {const rec = $derived(group.messages[0]?.pinDetails)}
             {#if rec}
               <PinLine
                 pinned={rec.pinned}
@@ -281,29 +292,39 @@
               />
             {/if}
           {:else}
-            {@const live = mountState.mounted[gi]}
+            {const live = $derived(mountState.mounted[gi])}
             <div
-              class="msg-group"
-              class:sent={group.direction === 'sent' && appearanceState.layout === 'bubble'}
-              class:idle={!live}
+              class={[
+                'msg-group',
+                {
+                  sent: group.direction === 'sent' && appearanceState.layout === 'bubble',
+                  idle: !live,
+                },
+              ]}
               style:height={live ? null : `${mountState.placeholder[gi]}px`}
               data-gi={gi}
               data-gk={group.messages[0]?.id}
               data-ph={live ? null : '1'}
             >
               {#if live}
-                {#if group.tier === 0 && gi > 0 && isSameDay(group.timestamp, messageGroups[gi - 1].timestamp) && group.timestamp - messageGroups[gi - 1].timestamp > 3600000}
+                {#if
+                  group.tier === 0 &&
+                  gi > 0 &&
+                  isSameDay(group.timestamp, messageGroups[gi - 1].timestamp) &&
+                  group.timestamp - messageGroups[gi - 1].timestamp > 3600000
+                }
                   <ChatSeparator variant="time" label={formatTime(group.timestamp)} />
                 {/if}
 
                 {#if appearanceState.layout === 'flat'}
                   {#each runs as run (run.msgs[0].id)}
-                    {@const msg = run.msgs[0]}
-                    {@const mi = run.startIdx}
+                    {const msg = $derived(run.msgs[0])}
+                    {const mi = $derived(run.startIdx)}
                     <div
-                      class="flat-row"
-                      class:group-start={mi === 0}
-                      class:hovered={hoveredMessageId === msg.id}
+                      class={[
+                        'flat-row',
+                        { 'group-start': mi === 0, hovered: hoveredMessageId === msg.id },
+                      ]}
                       data-dir={group.direction}
                       role="presentation"
                       onmouseenter={() => (hoveredMessageId = msg.id)}
@@ -312,12 +333,16 @@
                       <div class="flat-aside">
                         {#if mi === 0}
                           <Avatar
-                            name={group.direction === 'received'
-                              ? contact.displayName
-                              : profileState.displayName}
-                            src={group.direction === 'received'
-                              ? contact.avatarPath
-                              : profileState.avatarPath}
+                            name={
+                              group.direction === 'received'
+                                ? contact.displayName
+                                : profileState.displayName
+                            }
+                            src={
+                              group.direction === 'received'
+                                ? contact.avatarPath
+                                : profileState.avatarPath
+                            }
                             size={32}
                           />
                         {:else}
@@ -328,7 +353,9 @@
                       <div class="flat-body">
                         {#if mi === 0}
                           <div class="flat-header-line">
-                            <span class="flat-sender-name" class:sent={group.direction === 'sent'}>
+                            <span
+                              class={['flat-sender-name', { sent: group.direction === 'sent' }]}
+                            >
                               {group.direction === 'received'
                                 ? contact.displayName
                                 : t('chat.conversation.you')}
@@ -352,21 +379,17 @@
                     </div>
                   {/each}
                   {#if group.direction === 'sent' && gi === messageGroups.length - 1}
-                    {@const lastStatus =
-                      group.messages[group.messages.length - 1]?.status ?? 'delivered'}
+                    {const lastStatus = $derived(
+                      group.messages[group.messages.length - 1]?.status ?? 'delivered'
+                    )}
                     <div class="flat-group-status" data-status={lastStatus}>
                       {@render flatStatus(lastStatus)}
                       <span>{flatStatusLabel(lastStatus)}</span>
                     </div>
                   {/if}
                 {:else}
-                  <div class="group-body" class:sent={group.direction === 'sent'}>
-                    {#if group.direction === 'received'}
-                      <div class="group-avatar">
-                        <Avatar name={contact.displayName} src={contact.avatarPath} size={28} />
-                      </div>
-                    {/if}
-                    <div class="group-messages" class:sent={group.direction === 'sent'}>
+                  <div class={['group-body', { sent: group.direction === 'sent' }]}>
+                    <div class={['group-messages', { sent: group.direction === 'sent' }]}>
                       {#each runs as run (run.msgs[0].id)}
                         {#if run.msgs.length > 1}
                           <ImageStackBubble
@@ -407,7 +430,11 @@
   {/if}
 
   {#if typingState.isTyping(contact.userId)}
-    <TypingIndicator name={contact.displayName} avatar={contact.avatarPath} />
+    <TypingIndicator
+      name={contact.displayName}
+      avatar={contact.avatarPath}
+      flat={appearanceState.layout === 'flat'}
+    />
   {/if}
 
   <div class="composer-clearance" aria-hidden="true"></div>
@@ -492,15 +519,6 @@
   }
   .group-body.sent {
     justify-content: flex-end;
-  }
-
-  .group-avatar {
-    flex-shrink: 0;
-    align-self: flex-end;
-    margin-bottom: 2px;
-    position: sticky;
-    bottom: 4px;
-    z-index: 1;
   }
 
   .group-messages {

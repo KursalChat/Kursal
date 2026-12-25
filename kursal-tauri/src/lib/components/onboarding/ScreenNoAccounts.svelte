@@ -20,7 +20,7 @@
 
 <OnboardingScreen {seq}>
   {#snippet scene()}
-    <div class="scene" class:show={seq.at(0)}>
+    <div class={['scene', { show: seq.at(0) }]}>
       <svg viewBox="0 0 640 250" class="art" aria-hidden="true">
         <g filter="url(#ink-wobble)">
           <g class="slip">
@@ -62,7 +62,7 @@
         </g>
       </svg>
 
-      <div class="winston-key" class:show={seq.at(0)}>
+      <div class={['winston-key', { show: seq.at(0) }]}>
         <Winston size={132} interactive={false} src="/winston-key.webp" />
       </div>
     </div>

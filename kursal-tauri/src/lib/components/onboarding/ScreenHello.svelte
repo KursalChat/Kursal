@@ -19,20 +19,20 @@
 
 <OnboardingScreen {seq}>
   {#snippet scene()}
-    <div class="cast" class:show={seq.at(0)}>
+    <div class={['cast', { show: seq.at(0) }]}>
       <Winston size={190} />
       <div class="ground"></div>
     </div>
   {/snippet}
 
   {#snippet text()}
-    <h1 class="heading" class:show={seq.at(1)}>{t('onboarding.hello.heading')}</h1>
+    <h1 class={['heading', { show: seq.at(1) }]}>{t('onboarding.hello.heading')}</h1>
     <Line show={seq.at(2)}>{t('onboarding.hello.subtitle')}</Line>
   {/snippet}
 
   {#snippet actions()}
     <NextButton label={t('onboarding.hello.cta')} show={seq.at(3)} onclick={onNext} />
-    <div class="skip-wrap" class:show={seq.at(4)} aria-hidden={!seq.at(4)}>
+    <div class={['skip-wrap', { show: seq.at(4) }]} aria-hidden={!seq.at(4)}>
       <button class="skip" onclick={onSkip} tabindex={seq.at(4) ? 0 : -1}>
         {t('onboarding.hello.skip')}
       </button>

@@ -42,7 +42,7 @@
     border-radius: 5px;
     border: 1.5px solid var(--border);
     background: var(--bg-input);
-    color: #fff;
+    color: var(--on-accent);
     padding: 0;
     cursor: pointer;
     flex-shrink: 0;
@@ -51,8 +51,8 @@
       border-color var(--transition);
   }
   .checkbox[data-on='true'] {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
   }
   .checkbox:disabled {
     opacity: 0.5;

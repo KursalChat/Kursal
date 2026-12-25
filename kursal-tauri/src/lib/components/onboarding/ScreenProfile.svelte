@@ -14,6 +14,7 @@
   import { profileState } from '#lib/state/profile.svelte.js';
   import { notifications } from '#lib/state/notifications.svelte.js';
   import { notifyError } from '#lib/utils/errors.js';
+  import { isImeKey } from '#lib/utils/ime.js';
   import { isMobile } from '#lib/api/window.js';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { acceptTerms, TERMS_URL } from '#lib/utils/terms.js';
@@ -112,10 +113,12 @@
     try {
       await profileState.save(name, avatarBytes);
     } catch (e) {
-      notifyError(e, 'onboarding.profile.errorSave');
+      notifyError(e, 'onboarding.profile.errorSaveRetry');
+      return;
+    } finally {
+      saving = false;
     }
     acceptTerms();
-    saving = false;
     exiting = true;
     setTimeout(onFinish, EXIT_MS);
   }
@@ -130,14 +133,14 @@
   }
 
   function handleKey(e: KeyboardEvent) {
-    if (e.key === 'Enter') handleFinish();
+    if (e.key === 'Enter' && !isImeKey(e)) handleFinish();
   }
 </script>
 
-<div class="wrap" class:exiting>
+<div class={['wrap', { exiting }]}>
   <OnboardingScreen {seq} compact>
     {#snippet scene()}
-      <div class="cast" class:show={seq.at(0)}>
+      <div class={['cast', { show: seq.at(0) }]}>
         <Winston
           size={118}
           interactive={false}
@@ -151,7 +154,7 @@
       <Line show={seq.at(1)} variant="lead">{t('onboarding.profile.lead')}</Line>
       <Line show={seq.at(2)}>{t('onboarding.profile.note')}</Line>
 
-      <div class="form" class:show={showForm} aria-hidden={!showForm}>
+      <div class={['form', { show: showForm }]} aria-hidden={!showForm}>
         <div class="identity">
           <AvatarPicker onChange={handleAvatarChange}>
             {#snippet children(open)}
@@ -165,7 +168,7 @@
                   onclick={open}
                 >
                   <Avatar name={displayName.trim() || '?'} src={avatarPreview} size={46} />
-                  <span class="avatar-overlay" class:filled={!!avatarPreview}>
+                  <span class={['avatar-overlay', { filled: avatarPreview }]}>
                     <Upload size={15} strokeWidth={2.4} />
                   </span>
                 </button>
@@ -218,7 +221,7 @@
         disabled={exiting || saving || !displayName.trim() || !!profileError}
         onclick={handleFinish}
       />
-      <p class="consent" class:show={showForm}>
+      <p class={['consent', { show: showForm }]}>
         {t('onboarding.profile.consentPrefix')}
         <button type="button" class="consent-link" onclick={openTerms} tabindex={showForm ? 0 : -1}>
           {t('onboarding.profile.consentLink')}

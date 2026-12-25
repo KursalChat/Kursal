@@ -12,15 +12,27 @@ import java.util.Queue;
  * a {@link Stream} to keep calling code from waking it.
  */
 public class QueueStream<T> implements Stream<T> {
+    public static final int DEFAULT_CAPACITY = 1024;
+
+    private final int capacity;
     private Waker waker = null;
     private final Queue<T> result = new LinkedList<>();
     private boolean finished = false;
     private final Object lock = new Object();
 
+    public QueueStream() {
+        this(DEFAULT_CAPACITY);
+    }
+
     /**
      * Creates a new {@link QueueStream} object.
      */
-    public QueueStream() {}
+    public QueueStream(int capacity) {
+        if (capacity <= 0) {
+            throw new IllegalArgumentException("capacity must be positive");
+        }
+        this.capacity = capacity;
+    }
 
     @Override
     public PollResult<StreamPoll<T>> pollNext(Waker waker) {
@@ -46,15 +58,32 @@ public class QueueStream<T> implements Stream<T> {
         return result;
     }
 
+    @Override
+    public void cancel() {
+        Waker waker;
+        synchronized (this.lock) {
+            waker = this.waker;
+            this.waker = null;
+        }
+        if (waker != null) {
+            waker.close();
+        }
+    }
+
     private void doEvent(Runnable r) {
         Waker waker = null;
         synchronized (this.lock) {
             assert !this.finished;
             r.run();
             waker = this.waker;
+            this.waker = null;
         }
         if (waker != null) {
-            waker.wake();
+            try {
+                waker.wake();
+            } finally {
+                waker.close();
+            }
         }
     }
 
@@ -67,6 +96,9 @@ public class QueueStream<T> implements Stream<T> {
     public void add(T item) {
         this.doEvent(() -> {
             synchronized (this.lock) {
+                if (this.result.size() >= this.capacity) {
+                    this.result.remove();
+                }
                 this.result.add(item);
             }
         });

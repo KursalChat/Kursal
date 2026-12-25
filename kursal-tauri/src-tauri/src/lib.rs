@@ -559,6 +559,7 @@ pub fn run() {
             commands::get_messages,
             commands::get_messages_after,
             commands::get_messages_around,
+            commands::get_file_messages,
             commands::search_messages,
             commands::search_messages_global,
             commands::delete_local_message,
@@ -597,6 +598,7 @@ pub fn run() {
             commands::take_pending_shares,
             commands::discard_pending_share,
             commands::flush_offline,
+            commands::sync_offline_now,
             //
             commands::export_backup,
             commands::import_backup,

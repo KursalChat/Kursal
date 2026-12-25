@@ -1,14 +1,17 @@
 <script lang="ts" generics="T extends string">
   import { ChevronDown, Check } from '@lucide/svelte';
   import { readInsets } from '#lib/utils/android-insets.js';
+  import { layer } from '#lib/state/overlays.svelte.js';
+  import { t } from '#lib/i18n/index.js';
 
   let {
     value,
     options,
     onchange,
-    placeholder = 'Choose…',
+    placeholder,
     disabled = false,
     minWidth = '160px',
+    ariaLabel,
   }: {
     value: T | '';
     options: { value: T; label: string }[];
@@ -16,6 +19,7 @@
     placeholder?: string;
     disabled?: boolean;
     minWidth?: string;
+    ariaLabel?: string;
   } = $props();
 
   let open = $state(false);
@@ -141,13 +145,17 @@
   $effect(() => {
     if (!open) return;
     const close = () => (open = false);
+    // The menu has its own scroll, which must not close it.
+    const onScroll = (e: Event) => {
+      if (!menuEl?.contains(e.target as Node)) close();
+    };
     document.addEventListener('mousedown', onDocClick, true);
     window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDocClick, true);
       window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   });
 </script>
@@ -160,6 +168,7 @@
     data-open={open}
     {disabled}
     role="combobox"
+    aria-label={ariaLabel}
     aria-haspopup="listbox"
     aria-expanded={open}
     aria-controls={open ? menuId : undefined}
@@ -168,14 +177,22 @@
     onkeydown={onKey}
   >
     <span class="label" data-placeholder={!currentLabel}>
-      {currentLabel || placeholder}
+      {currentLabel || (placeholder ?? t('common.choose'))}
     </span>
     <ChevronDown size={14} />
   </button>
 </div>
 
 {#if open}
-  <div bind:this={menuEl} id={menuId} class="menu" role="listbox" style={menuStyle}>
+  <div
+    bind:this={menuEl}
+    id={menuId}
+    class="menu"
+    role="listbox"
+    aria-label={ariaLabel}
+    style={menuStyle}
+    {@attach layer(() => ({ onClose: () => (open = false) }))}
+  >
     {#each options as opt, i (opt.value)}
       <button
         type="button"

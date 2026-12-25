@@ -1,12 +1,29 @@
 import { getImeInset, onInsetsChange } from '#lib/utils/android-insets.js';
 
+let lastOverlap = -1;
+const overlapListeners = new Set<() => void>();
+
+// Edge-to-edge Android never resizes the viewport for the keyboard, so viewport
+// events stay silent while the composer lifts. This is the only signal that it moved.
+export function onKeyboardOverlap(cb: () => void): () => void {
+  overlapListeners.add(cb);
+  return () => {
+    overlapListeners.delete(cb);
+  };
+}
+
 function syncViewport() {
   const vv = window.visualViewport;
   const root = document.documentElement.style;
   if (vv) {
     root.setProperty('--app-height', `${vv.height}px`);
     const covered = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
-    root.setProperty('--kb-overlap', `${Math.max(0, getImeInset() - covered)}px`);
+    const overlap = Math.max(0, getImeInset() - covered);
+    root.setProperty('--kb-overlap', `${overlap}px`);
+    if (overlap !== lastOverlap) {
+      lastOverlap = overlap;
+      for (const cb of overlapListeners) cb();
+    }
   }
   window.scrollTo(0, 0);
 }

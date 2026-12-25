@@ -30,7 +30,7 @@
   const bodyVisible = $derived(children != null && (collapsible ? open : showBody));
 </script>
 
-<section class="row" class:open={bodyVisible}>
+<section class={['row', { open: bodyVisible }]}>
   {#snippet rowHead()}
     <IconTag size={16} />
     <span class="row-text">

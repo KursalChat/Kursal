@@ -33,6 +33,7 @@ pub mod rotation;
 pub mod swarm;
 
 use events::{handle_bt_event, handle_internal_network_event};
+pub use loops::request_offline_sync;
 use loops::{
     ltc_pointer_loop, periodic_offline_poll, presence_dial_loop, presence_sync_loop,
     relay_discover_loop, relay_reserve_loop,

@@ -60,18 +60,27 @@ pub fn attach_file_paths(
         };
         let pair = format!("{}:{}", row.contact_id, row.id);
 
-        if let Some(bytes) = db.raw_read(TABLE_FILE_TRANSFERS, &format!("recvpath:{pair}"))?
-            && let Ok(path) = String::from_utf8(bytes)
-        {
-            details.autodownload_path = Some(path);
-            continue;
-        }
+        let received = db
+            .raw_read(TABLE_FILE_TRANSFERS, &format!("recvpath:{pair}"))?
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let path = match received {
+            Some(path) => Some(path),
+            None => db
+                .raw_read(TABLE_FILE_TRANSFERS, &format!("send:{pair}"))?
+                .and_then(|bytes| FileTransferEntry::deserialize(&bytes).ok())
+                .map(|entry| entry.path),
+        };
 
-        if let Some(bytes) = db.raw_read(TABLE_FILE_TRANSFERS, &format!("send:{pair}"))?
-            && let Ok(entry) = FileTransferEntry::deserialize(&bytes)
+        let Some(path) = path.filter(|path| Path::new(path).is_file()) else {
+            continue;
+        };
+        if image_metadata::has_dimension_ext(&details.filename)
+            && let Some((width, height)) = image_metadata::media_dimensions(Path::new(&path))
         {
-            details.autodownload_path = Some(entry.path);
+            details.width = Some(width);
+            details.height = Some(height);
         }
+        details.autodownload_path = Some(path);
     }
 
     Ok(())
@@ -477,11 +486,21 @@ pub async fn finalize_transfer(
             &received_path_key(&contact_hex, &offer_hex),
             entry.save_path.as_bytes(),
         )?;
+        let dimensions = if image_metadata::has_dimension_ext(&entry.save_path) {
+            let path = PathBuf::from(&entry.save_path);
+            tokio::task::spawn_blocking(move || image_metadata::media_dimensions(&path))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         event_tx
             .send(AppEvent::FileReceived {
                 contact_id: contact_id.clone(),
                 transfer_id: MessageId(offer_id),
                 save_path: entry.save_path.clone(),
+                dimensions,
             })
             .await
             .ok();

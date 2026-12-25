@@ -4,7 +4,7 @@ use crate::{
     contacts::Contact,
     dto::{
         ContactResponse, LtcStatusDto, MessageResponse, NearbyPeerResponse, NetworkStatusDto,
-        OtpResponse, PendingSyncDto, UnreadDto,
+        OtpResponse, PendingSyncDto, ReplyPreviewDto, UnreadDto,
     },
     first_contact::{
         nearby::{NearbyBeacon, generate_session_name},
@@ -257,6 +257,36 @@ core_request!(send_read_receipts(contact_id: String, message_ids: Vec<String>) =
 core_request!(delete_local_message(contact_id: String, message_id: String) => DeleteLocalMessage -> ());
 core_request!(retry_message(contact_id: String, message_id: String) => RetryMessage -> ());
 
+const REPLY_PREVIEW_CHARS: usize = 160;
+
+pub fn attach_reply_previews(db: &Database, rows: &mut [MessageResponse]) {
+    for row in rows.iter_mut() {
+        let Some(reply_to) = row.reply_to.as_deref() else {
+            continue;
+        };
+        let (Ok(contact_id), Ok(reply_id)) = (
+            parse_contact_id(&row.contact_id),
+            parse_message_id(reply_to),
+        ) else {
+            continue;
+        };
+        let Ok(Some(stored)) = StoredMessage::load(db, &contact_id, &reply_id) else {
+            continue;
+        };
+
+        let mut quoted = [MessageResponse::from(stored)];
+        if attach_file_paths(db, &mut quoted).is_err() {
+            continue;
+        }
+        let [quoted] = quoted;
+        row.reply_preview = Some(ReplyPreviewDto {
+            direction: quoted.direction,
+            content: quoted.content.chars().take(REPLY_PREVIEW_CHARS).collect(),
+            file_details: quoted.file_details,
+        });
+    }
+}
+
 pub async fn get_messages<S: StateWrapper>(
     state: S,
     contact_id: String,
@@ -275,10 +305,32 @@ pub async fn get_messages<S: StateWrapper>(
             let mut rows: Vec<MessageResponse> =
                 stored.into_iter().map(MessageResponse::from).collect();
             attach_file_paths(db, &mut rows)?;
+            attach_reply_previews(db, &mut rows);
 
             if let Some(contact) = contact {
                 crate::dto::apply_offline_overlay(&mut rows, &contact.offline);
             }
+            Ok(rows)
+        })
+        .await
+}
+
+pub async fn get_file_messages<S: StateWrapper>(
+    state: S,
+    contact_id: String,
+    limit: usize,
+    before: Option<String>,
+) -> Result<Vec<MessageResponse>> {
+    let user_id = parse_contact_id(&contact_id)?;
+    let before = before.as_deref().map(parse_message_id).transpose()?;
+
+    state
+        .db_handle()
+        .blocking(move |db| {
+            let stored = StoredMessage::load_files(db, &user_id, limit, before.as_ref())?;
+            let mut rows: Vec<MessageResponse> =
+                stored.into_iter().map(MessageResponse::from).collect();
+            attach_file_paths(db, &mut rows)?;
             Ok(rows)
         })
         .await
@@ -302,6 +354,7 @@ pub async fn get_messages_after<S: StateWrapper>(
             let mut rows: Vec<MessageResponse> =
                 stored.into_iter().map(MessageResponse::from).collect();
             attach_file_paths(db, &mut rows)?;
+            attach_reply_previews(db, &mut rows);
 
             if let Some(contact) = contact {
                 crate::dto::apply_offline_overlay(&mut rows, &contact.offline);
@@ -329,6 +382,7 @@ pub async fn get_messages_around<S: StateWrapper>(
             let mut rows: Vec<MessageResponse> =
                 stored.into_iter().map(MessageResponse::from).collect();
             attach_file_paths(db, &mut rows)?;
+            attach_reply_previews(db, &mut rows);
 
             if let Some(contact) = contact {
                 crate::dto::apply_offline_overlay(&mut rows, &contact.offline);

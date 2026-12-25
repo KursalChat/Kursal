@@ -3,7 +3,7 @@
   import { log } from '#lib/utils/log.js';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { listen } from '@tauri-apps/api/event';
+  import { listenTo } from '#lib/api/events.js';
   import { onAction } from '@tauri-apps/plugin-notification';
   import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
   import { goto } from '$app/navigation';
@@ -12,6 +12,7 @@
   import { draftsState } from '#lib/state/drafts.svelte.js';
   import { pinnedConvosState } from '#lib/state/pinnedConvos.svelte.js';
   import { archivedConvosState } from '#lib/state/archivedConvos.svelte.js';
+  import { trustedDomainsState } from '#lib/state/trustedDomains.svelte.js';
   import { notifications } from '#lib/state/notifications.svelte.js';
   import { t } from '#lib/i18n/index.js';
   import { appearanceState } from '#lib/state/appearance.svelte.js';
@@ -28,10 +29,13 @@
   import { frontendReady } from '#lib/api/identity.js';
   import { OS, isMobile, focusMainWindow } from '#lib/api/window.js';
   import { notifyError } from '#lib/utils/errors.js';
-  import { base64ToBytes } from '#lib/utils/base64.js';
+  import { notifyContactAdded } from '#lib/utils/contactActions.js';
+  import { ltcImportErrorText } from '#lib/utils/ltcErrors.js';
+  import { decodeLtcPayload } from '#lib/utils/ltcLink.js';
   import { importLtc } from '#lib/api/ltc.js';
   import { registerCoreListeners } from '#lib/state/eventBus.js';
   import { trackViewport, blockPinchZoom } from '#lib/utils/viewport.js';
+  import { isTyping } from '#lib/utils/isTyping.js';
   import { readRaw, writeRaw, readJson } from '#lib/utils/storage.js';
   import { APP_LOCK_KEY } from '#lib/utils/storage-keys.js';
   import { runStartupDialogs } from '#lib/api/dialogs.js';
@@ -52,15 +56,14 @@
   import ShareTargetModal from '#lib/components/ShareTargetModal.svelte';
   import { shareIntentState } from '#lib/state/shareIntent.svelte.js';
   import CloseExplainer from '#lib/components/CloseExplainer.svelte';
-  import type {
-    BackendSignalPayload,
-    CloseRequestedPayload,
-    BackendDialogPayload,
-  } from '#lib/types.js';
+  import type { CloseRequestedPayload } from '#lib/types.js';
   import { networkState } from '#lib/state/network.svelte.js';
+  import { nearbyState } from '#lib/state/nearby.svelte.js';
   import { appFocusState } from '#lib/state/appFocus.svelte.js';
   import { initAndroidInsets } from '#lib/utils/android-insets.js';
-  import { setKeepConnectedStrings } from '#lib/api/androidBackground.js';
+  import { moveAppToBack, setKeepConnectedStrings } from '#lib/api/androidBackground.js';
+  import { onBackButtonPress } from '@tauri-apps/api/app';
+  import { handleBack } from '#lib/state/overlays.svelte.js';
   import { setCallChannelStrings } from '#lib/api/androidCalls.js';
 
   initAndroidInsets();
@@ -87,7 +90,6 @@
     if (!ok) return;
     try {
       await settingsState.addNode(addr);
-      notifications.push(t('settings.network.successNodeAdded'), 'success');
     } catch (e) {
       notifyError(e);
     }
@@ -102,18 +104,49 @@
     if (!confirmed) return;
 
     try {
-      const encoded = decodeURIComponent(payload).replace(/-/g, '+').replace(/_/g, '/');
-      const padded = encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=');
-      const contact = await importLtc(Array.from(base64ToBytes(padded)));
+      const contact = await importLtc(decodeLtcPayload(payload));
       contactsState.upsert(contact);
-      notifications.push(t('addContact.ltc.importSuccess'), 'success');
-      await goto(`/chat/${contact.userId}`);
+      // The lookup can take a while, so don't pull anyone out of a chat or a field.
+      if (page.url.pathname.startsWith('/chat/') || isTyping()) notifyContactAdded(contact);
+      else await goto(`/chat/${contact.userId}`);
     } catch (e) {
-      notifyError(e, 'addContact.ltc.invalidFileError');
+      log.error('Import from link failed:', e);
+      notifications.push(ltcImportErrorText(e), 'error');
     }
   }
 
-  let unlocked = $state(!isMobile || !readJson(APP_LOCK_KEY, false));
+  // File pickers and permission prompts hide the app for a while too.
+  const RELOCK_AFTER_MS = 60_000;
+  const appLockOn = () => isMobile && readJson(APP_LOCK_KEY, false);
+  const startsLocked = appLockOn();
+  let unlocked = $state(!startsLocked);
+  // Pages stay mounted under a later lock, so nothing in progress is lost.
+  let opened = $state(!startsLocked);
+  let relockDue = $state(false);
+  let hiddenAt = 0;
+  let heldLinks: (() => void)[] = [];
+
+  $effect(() => appFocusState.setLocked(!unlocked));
+
+  function unlock() {
+    unlocked = true;
+    opened = true;
+    const due = heldLinks;
+    heldLinks = [];
+    for (const run of due) run();
+  }
+
+  function whenUnlocked(run: () => void) {
+    if (unlocked) run();
+    else heldLinks.push(run);
+  }
+
+  // A call keeps the app open, and the lock comes back once it ends.
+  $effect(() => {
+    if (!relockDue || callState.status !== 'idle') return;
+    relockDue = false;
+    unlocked = false;
+  });
 
   // Registered before the first drain so a payload that finishes staging mid
   // startup still reaches us.
@@ -121,9 +154,10 @@
 
   // Shares staged by the OS are drained once the app is usable, so a locked
   // app keeps the payload on disk instead of dropping it.
-  $effect(() => {
-    if (unlocked) void shareIntentState.drain();
-  });
+  function drainShares() {
+    if (unlocked && !relockDue) void shareIntentState.drain();
+  }
+  $effect(drainShares);
 
   function handleSharePick(contactId: string) {
     shareIntentState.assign(contactId);
@@ -267,6 +301,7 @@
     void draftsState.init();
     void pinnedConvosState.init();
     void archivedConvosState.init();
+    void trustedDomainsState.init();
     void getPermission();
 
     if (!isMobile) void setCloseExplainerPending(!closeExplainerSeen()).catch(() => {});
@@ -286,41 +321,51 @@
       })
     );
 
-    const backendDialogReady = listen<BackendDialogPayload>('backend_dialog', (event) => {
-      void handleBackendDialog(event.payload);
+    const backendDialogReady = listenTo('backend_dialog', (p) => {
+      void handleBackendDialog(p);
     });
     unlistenPromises.push(backendDialogReady);
     void backendDialogReady.then(() => runStartupDialogs());
 
     // The iOS share extension foregrounds the app with kursal://share.
-    unlistenPromises.push(onOpenUrl(() => void shareIntentState.drain()));
+    unlistenPromises.push(onOpenUrl(drainShares));
 
     // Desktop "Open with Kursal" hands the files straight to the backend.
-    unlistenPromises.push(listen('share_received', () => void shareIntentState.drain()));
+    unlistenPromises.push(listenTo('share_received', drainShares));
 
     const stopFocusTracking = appFocusState.init();
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        hiddenAt = Date.now();
         void draftsState.flush().catch(() => {});
       } else {
-        void shareIntentState.drain();
+        if (appLockOn() && Date.now() - hiddenAt >= RELOCK_AFTER_MS) relockDue = true;
+        drainShares();
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     let closeConfirmOpen = false;
     unlistenPromises.push(
-      listen<CloseRequestedPayload>('close_requested', async (event) => {
+      listenTo('close_requested', async (p) => {
         if (closeConfirmOpen) return;
         closeConfirmOpen = true;
         try {
-          await handleCloseRequest(event.payload);
+          await handleCloseRequest(p);
         } finally {
           closeConfirmOpen = false;
         }
       })
     );
+
+    if (OS === 'android') {
+      unlistenPromises.push(
+        onBackButtonPress(() => {
+          if (!unlocked || !handleBack()) moveAppToBack();
+        }).then((listener) => () => void listener.unregister())
+      );
+    }
 
     const stopViewportTracking = trackViewport();
     const stopGestureBlock = blockPinchZoom();
@@ -336,24 +381,22 @@
 
     // frontend_ready replays cold-start deep links as backend_signal, so the
     // listener must be live before we call it or the first emit is missed.
-    const backendSignalReady = listen<BackendSignalPayload>('backend_signal', (event) => {
-      const signal = event.payload.signal;
-      const payload = event.payload.payload;
+    const backendSignalReady = listenTo('backend_signal', (event) => {
+      const signal = event.signal;
+      const payload = event.payload;
 
       if (signal == 'open_settings') {
-        goto('/settings');
+        whenUnlocked(() => goto('/settings'));
       } else if (signal == 'new_contact') {
-        goto('/add-contact');
+        whenUnlocked(() => goto('/add-contact'));
       } else if (signal == 'open_otp') {
-        goto(`/add-contact?receive=${encodeURIComponent(payload)}`);
+        whenUnlocked(() => goto(`/add-contact?receive=${encodeURIComponent(payload)}`));
       } else if (signal == 'open_ltc') {
-        void handleLtcLink(payload);
+        whenUnlocked(() => void handleLtcLink(payload));
       } else if (signal == 'add_node') {
-        void handleAddNodeLink(payload);
+        whenUnlocked(() => void handleAddNodeLink(payload));
       } else if (signal == 'handle_incoming_error') {
-        // Raw Rust error strings are not user-facing copy; the backend already
-        // drops the benign cases (unknown/removed peer) silently.
-        notifications.push(t('layout.incomingError'), 'error');
+        log.warn('Failed to process an incoming message', payload);
       }
     });
     unlistenPromises.push(backendSignalReady);
@@ -362,9 +405,13 @@
     const stopCoreListeners = registerCoreListeners({
       notifyIncoming,
       onContactAdded: (contact) => {
-        notifications.push(t('layout.contactAdded'), 'success');
         const verify = contact.viaNearby && !contact.verified;
-        goto('/chat/' + contact.userId + (verify ? '?verify=1' : ''));
+        const path = `/chat/${contact.userId}${verify ? '?verify=1' : ''}`;
+        // Anyone holding a contact card can trigger this at any time, so it only
+        // moves someone who is adding a contact right now. Leaving drops open requests.
+        const canLeave = !isTyping() && !nearbyState.hasOtherRequest(contact.peerId);
+        if (page.url.pathname === '/add-contact' && canLeave) void goto(path);
+        else notifyContactAdded(contact, path);
       },
     });
 
@@ -384,10 +431,13 @@
   });
 </script>
 
-{#if unlocked}
-  {@render children()}
-{:else}
-  <BiometricLock onUnlock={() => (unlocked = true)} />
+{#if opened}
+  <div class="pages" inert={!unlocked}>
+    {@render children()}
+  </div>
+{/if}
+{#if !unlocked}
+  <BiometricLock onUnlock={unlock} />
 {/if}
 {#if unlocked && shareIntentState.awaitingTarget && shareIntentState.head}
   <ShareTargetModal
@@ -396,12 +446,20 @@
     onCancel={() => void shareIntentState.discardHead()}
   />
 {/if}
-<ToastContainer />
+{#if unlocked}
+  <ToastContainer />
+  <ConfirmDialog />
+{/if}
 <UpdateDownloadRing />
-<ConfirmDialog />
 <CloseExplainer
   open={closeExplainerOpen}
   onKeep={() => void keepRunningInTray()}
   onOptOut={() => void quitInsteadOfTray()}
   onCancel={cancelCloseExplainer}
 />
+
+<style>
+  .pages {
+    display: contents;
+  }
+</style>

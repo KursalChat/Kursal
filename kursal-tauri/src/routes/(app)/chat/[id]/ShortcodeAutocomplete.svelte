@@ -33,8 +33,7 @@
   >
     {#each items as e, i (e.unicode)}
       <button
-        class="sc-row"
-        class:sel={i === selected}
+        class={['sc-row', { sel: i === selected }]}
         role="option"
         aria-selected={i === selected}
         onmousedown={(ev) => {

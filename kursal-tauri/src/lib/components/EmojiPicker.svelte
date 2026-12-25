@@ -4,6 +4,7 @@
   import Spinner from '#lib/components/Spinner.svelte';
   import { trapFocus } from '#lib/utils/focusTrap.js';
   import { readInsets } from '#lib/utils/android-insets.js';
+  import { layer } from '#lib/state/overlays.svelte.js';
   import { t } from '#lib/i18n/index.js';
   import {
     loadEmojiIndex,
@@ -103,19 +104,14 @@
         onClose();
       }
     }
-    function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
     function handleResize() {
       adjustPosition();
     }
 
     document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleEscape);
     window.addEventListener('resize', handleResize);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleEscape);
       window.removeEventListener('resize', handleResize);
     };
   });
@@ -177,7 +173,12 @@
   });
 </script>
 
-<div class="emoji-picker" class:compact bind:this={pickerEl} use:trapFocus={{ returnFocus: false }}>
+<div
+  class={['emoji-picker', { compact }]}
+  bind:this={pickerEl}
+  {@attach trapFocus({ returnFocus: false })}
+  {@attach layer(() => ({ onClose }))}
+>
   <div class="picker-header">
     <div class="search-box">
       <Search size={14} />
@@ -214,8 +215,7 @@
           <div class="tone-swatches">
             {#each TONE_SWATCHES as s (s.tone)}
               <button
-                class="tone-swatch"
-                class:active={tone === s.tone}
+                class={['tone-swatch', { active: tone === s.tone }]}
                 onclick={() => chooseTone(s.tone)}
               >
                 {s.unicode}
@@ -237,8 +237,7 @@
       <div class="category-tabs">
         {#each allTabs as tab (tab.id)}
           <button
-            class="cat-tab"
-            class:active={activeCategory === tab.id}
+            class={['cat-tab', { active: activeCategory === tab.id }]}
             onclick={() => scrollToCategory(tab.id)}
             title={tab.label}
           >
@@ -377,6 +376,10 @@
     border-radius: var(--radius-md);
     padding: 8px 10px;
     color: var(--text-muted);
+    transition: border-color var(--transition);
+  }
+  .search-box:focus-within {
+    border-color: var(--accent-selected);
   }
 
   .search-box input {

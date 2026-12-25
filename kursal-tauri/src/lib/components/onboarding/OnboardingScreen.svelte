@@ -19,7 +19,7 @@
 
 <svelte:window onpointerdown={() => seq.skip()} onkeydown={onKey} />
 
-<div class="screen" class:compact>
+<div class={['screen', { compact }]}>
   <div class="scene">{@render scene?.()}</div>
   <div class="text">{@render text?.()}</div>
   <div class="actions">{@render actions?.()}</div>

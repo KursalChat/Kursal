@@ -13,12 +13,14 @@ import { messagesState } from './messages.svelte';
 function createContactsState() {
   let contacts = $state<ContactResponse[]>([]);
   let loading = $state(false);
+  let loadFailed = $state(false);
   let connectionStatus = $state<Record<string, ConnectionChangedPayload['status']>>({});
   let muted = $state<Record<string, boolean>>({});
   let lastSeen = $state<Record<string, number>>({});
   let lastMessage = $state<Record<string, number>>({});
   let aliases = $state<Record<string, string>>({});
   let terminated = $state<Record<string, boolean>>({});
+  const messageable = $derived(contacts.filter((c) => !c.blocked && !terminated[c.userId]));
 
   let markLoaded!: () => void;
   const loaded = new Promise<void>((resolve) => {
@@ -35,8 +37,10 @@ function createContactsState() {
     loading = true;
     try {
       contacts = await getContacts();
+      loadFailed = false;
     } catch (e) {
       log.error('Failed to load contacts:', e);
+      loadFailed = true;
     } finally {
       loading = false;
     }
@@ -166,8 +170,14 @@ function createContactsState() {
     get contacts() {
       return contacts;
     },
+    get messageable() {
+      return messageable;
+    },
     get loading() {
       return loading;
+    },
+    get loadFailed() {
+      return loadFailed;
     },
     get connectionStatus() {
       return connectionStatus;

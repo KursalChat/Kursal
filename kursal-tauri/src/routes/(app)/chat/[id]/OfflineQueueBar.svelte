@@ -87,8 +87,8 @@
     opacity: 0.8;
   }
   .count {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--on-accent);
     border-radius: var(--radius-md);
     min-width: 20px;
     padding: 0 6px;

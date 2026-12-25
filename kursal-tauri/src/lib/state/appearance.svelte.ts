@@ -21,7 +21,7 @@ export type PaletteId =
 
 export interface PalettePreset {
   id: PaletteId;
-  label: string;
+  labelKey: string;
   previewFrom: string;
   previewTo: string;
   accent: string;
@@ -31,7 +31,7 @@ export interface PalettePreset {
 export const PALETTES: PalettePreset[] = [
   {
     id: 'classic',
-    label: 'Classic',
+    labelKey: 'settings.appearance.paletteClassic',
     previewFrom: '#111827',
     previewTo: '#0b1120',
     accent: '#818cf8',
@@ -39,7 +39,7 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'ocean',
-    label: 'Ocean',
+    labelKey: 'settings.appearance.paletteOcean',
     previewFrom: '#0a1a2e',
     previewTo: '#050a18',
     accent: '#38bdf8',
@@ -47,7 +47,7 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'forest',
-    label: 'Forest',
+    labelKey: 'settings.appearance.paletteForest',
     previewFrom: '#08170f',
     previewTo: '#030a06',
     accent: '#34d399',
@@ -55,7 +55,7 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'mint',
-    label: 'Mint',
+    labelKey: 'settings.appearance.paletteMint',
     previewFrom: '#062925',
     previewTo: '#021412',
     accent: '#2dd4bf',
@@ -63,7 +63,7 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'sunset',
-    label: 'Sunset',
+    labelKey: 'settings.appearance.paletteSunset',
     previewFrom: '#1c0a08',
     previewTo: '#080302',
     accent: '#fb923c',
@@ -71,7 +71,7 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'amber',
-    label: 'Amber',
+    labelKey: 'settings.appearance.paletteAmber',
     previewFrom: '#1a1605',
     previewTo: '#060501',
     accent: '#facc15',
@@ -79,7 +79,7 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'mocha',
-    label: 'Mocha',
+    labelKey: 'settings.appearance.paletteMocha',
     previewFrom: '#1a0f08',
     previewTo: '#0a0604',
     accent: '#f59e0b',
@@ -87,7 +87,7 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'rose',
-    label: 'Rose',
+    labelKey: 'settings.appearance.paletteRose',
     previewFrom: '#1a080f',
     previewTo: '#080305',
     accent: '#fb7185',
@@ -95,19 +95,25 @@ export const PALETTES: PalettePreset[] = [
 
   {
     id: 'violet',
-    label: 'Violet',
+    labelKey: 'settings.appearance.paletteViolet',
     previewFrom: '#110a20',
     previewTo: '#060310',
     accent: '#c084fc',
   },
   {
     id: 'midnight',
-    label: 'Midnight',
+    labelKey: 'settings.appearance.paletteMidnight',
     previewFrom: '#090d1d',
     previewTo: '#02040c',
     accent: '#a5b4fc',
   },
-  { id: 'slate', label: 'Slate', previewFrom: '#0f172a', previewTo: '#020617', accent: '#cbd5e1' },
+  {
+    id: 'slate',
+    labelKey: 'settings.appearance.paletteSlate',
+    previewFrom: '#0f172a',
+    previewTo: '#020617',
+    accent: '#cbd5e1',
+  },
 ];
 
 const THEME_KEY = 'kursal_theme';

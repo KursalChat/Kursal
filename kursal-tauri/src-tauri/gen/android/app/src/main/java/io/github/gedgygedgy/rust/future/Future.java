@@ -26,4 +26,6 @@ public interface Future<T> {
      * yet.
      */
     PollResult<T> poll(Waker waker);
+
+    default void cancel() {}
 }
